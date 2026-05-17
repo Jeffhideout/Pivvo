@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   getDocs,
   increment,
   onSnapshot,
@@ -208,42 +209,71 @@ export default function Coins() {
   // ── Earn task ──────────────────────────────────────────────────────────────
 
   const handleEarnTask = async (task: any) => {
-    if (!user) return;
-    const oneTimeTasks = ['complete_profile', 'verify_photo', 'first_match'];
-    if (oneTimeTasks.includes(task.id) && claimedTasks.includes(task.id)) {
-      window.alert(`You already claimed "${task.label}"!`);
+  if (!user) return;
+
+  // Check one-time tasks already claimed
+  const oneTimeTasks = ['complete_profile', 'verify_photo', 'first_match'];
+  if (oneTimeTasks.includes(task.id) && claimedTasks.includes(task.id)) {
+    window.alert(`You already claimed "${task.label}"!`);
+    return;
+  }
+
+  // Daily login — only once per day
+  if (task.id === 'daily_login') {
+    const today = new Date().toDateString();
+    const snap = await getDocs(query(
+      collection(firestore, 'earnedCoins'),
+      where('userId', '==', user.uid),
+      where('taskId', '==', 'daily_login'),
+      where('date', '==', today)
+    ));
+    if (!snap.empty) {
+      window.alert('Daily bonus already claimed! Come back tomorrow 📅');
       return;
     }
-    if (task.id === 'daily_login') {
-      const today = new Date().toDateString();
-      const snap = await getDocs(query(
-        collection(firestore, 'earnedCoins'),
-        where('userId', '==', user.uid),
-        where('taskId', '==', 'daily_login'),
-        where('date', '==', today)
-      ));
-      if (!snap.empty) {
-        window.alert('Daily bonus already claimed! Come back tomorrow 📅');
-        return;
-      }
+  }
+
+  // Complete profile — must actually have a dating profile
+  if (task.id === 'complete_profile') {
+    const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
+    if (!snap.exists()) {
+      window.alert('Complete your Dating Profile first!\n\nGo to Dating Profile to fill it in.');
+      return;
     }
-    const confirm = window.confirm(`Earn ${task.coins} free coins!\n\n${task.desc}\n\nClick OK to claim!`);
-    if (!confirm) return;
-    try {
-      await addCoins(task.coins, `Earned: ${task.label}`);
-      await addDoc(collection(firestore, 'earnedCoins'), {
-        userId: user.uid,
-        taskId: task.id,
-        coins: task.coins,
-        date: new Date().toDateString(),
-        timestamp: serverTimestamp(),
-      });
-      setClaimedTasks(prev => [...prev, task.id]);
-      window.alert(`🎉 You earned ${task.coins} free Pivvo Coins!`);
-    } catch (e) {
-      window.alert('Error claiming coins. Please try again.');
+  }
+
+  // First match — must actually have a match
+  if (task.id === 'first_match') {
+    const snap = await getDocs(query(
+      collection(firestore, 'matches'),
+      where('users', 'array-contains', user.uid),
+      where('status', '==', 'matched')
+    ));
+    if (snap.empty) {
+      window.alert('You need your first match before claiming this!\n\nGo to Dating and start swiping!');
+      return;
     }
-  };
+  }
+
+  // Confirm and claim
+  const confirm = window.confirm(`Earn ${task.coins} free coins!\n\n${task.desc}\n\nClick OK to claim!`);
+  if (!confirm) return;
+
+  try {
+    await addCoins(task.coins, `Earned: ${task.label}`);
+    await addDoc(collection(firestore, 'earnedCoins'), {
+      userId: user.uid,
+      taskId: task.id,
+      coins: task.coins,
+      date: new Date().toDateString(),
+      timestamp: serverTimestamp(),
+    });
+    setClaimedTasks(prev => [...prev, task.id]);
+    window.alert(`🎉 You earned ${task.coins} free Pivvo Coins!`);
+  } catch (e) {
+    window.alert('Error claiming coins. Please try again.');
+  }
+};
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
