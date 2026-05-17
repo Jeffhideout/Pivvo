@@ -1,40 +1,128 @@
 import { useRouter } from 'expo-router';
 import { signOut } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  increment,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where
+} from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { auth } from '../firebaseConfig';
+import {
+  Alert,
+  Animated,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { auth, firestore } from '../firebaseConfig';
 
 export default function Home() {
   const [mode, setMode] = useState<'dating' | 'social'>('dating');
-  const [coins, setCoins] = useState(50);
-  const [dailyBonusClaimed, setDailyBonusClaimed] = useState(false);
+  const [coins, setCoins] = useState(0);
   const [matches, setMatches] = useState(0);
   const [friends, setFriends] = useState(0);
-  const [messages, setMessages] = useState(3);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [loading, setLoading] = useState(true);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const router = useRouter();
   const user = auth.currentUser;
 
+  // ── Load all real data on mount ───────────────────────────────────────────
+
   useEffect(() => {
-    // Show daily bonus after 1 second
-    const timer = setTimeout(() => {
-      if (!dailyBonusClaimed) {
-        Alert.alert(
-          '🎁 Daily Bonus!!',
-          'You earned 5 free coins for logging in today!! Keep it up!! 💪',
-          [{
-            text: 'Claim!! 🪙',
-            onPress: () => {
-              setCoins(prev => prev + 5);
-              setDailyBonusClaimed(true);
-            }
-          }]
-        );
+    if (!user) return;
+
+    // Listen to user profile in real time (coins, etc.)
+    const userRef = doc(firestore, 'users', user.uid);
+    const unsubUser = onSnapshot(userRef, async (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        setCoins(data.coins || 0);
+
+        // Check and award daily login bonus
+        const today = new Date().toDateString();
+        const lastLogin = data.lastLoginBonus?.toDate?.()?.toDateString?.() || '';
+        if (lastLogin !== today) {
+          // Award 5 coins daily bonus
+          await updateDoc(userRef, {
+            coins: increment(5),
+            lastLoginBonus: serverTimestamp(),
+          });
+          setTimeout(() => {
+            Alert.alert(
+              '🎁 Daily Bonus!',
+              'You earned 5 free coins for logging in today! Keep it up! 💪',
+              [{ text: 'Claim! 🪙', style: 'default' }]
+            );
+          }, 1000);
+        }
+      } else {
+        // First time — create user profile
+        await setDoc(userRef, {
+          uid: user.uid,
+          displayName: user.displayName || '',
+          displayNameLower: (user.displayName || '').toLowerCase(),
+          email: user.email || '',
+          coins: 20,
+          lastLoginBonus: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        });
+        setTimeout(() => {
+          Alert.alert(
+            '🎁 Welcome Bonus!',
+            'You received 20 free coins to get started! 🪙',
+            [{ text: 'Awesome!', style: 'default' }]
+          );
+        }, 1000);
       }
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, []);
+      setLoading(false);
+    });
+
+    // Listen to matches count (dating)
+    const matchesQuery = query(
+      collection(firestore, 'matches'),
+      where('users', 'array-contains', user.uid),
+      where('status', '==', 'matched')
+    );
+    const unsubMatches = onSnapshot(matchesQuery, (snap) => {
+      setMatches(snap.size);
+    });
+
+    // Listen to orbit/follow count (social friends)
+    const orbitsQuery = query(
+      collection(firestore, 'orbits'),
+      where('followerId', '==', user.uid)
+    );
+    const unsubOrbits = onSnapshot(orbitsQuery, (snap) => {
+      setFriends(snap.size);
+    });
+
+    // Listen to unread messages
+    const msgsQuery = query(
+      collection(firestore, 'messages'),
+      where('recipientId', '==', user.uid),
+      where('read', '==', false)
+    );
+    const unsubMsgs = onSnapshot(msgsQuery, (snap) => {
+      setUnreadMessages(snap.size);
+    });
+
+    return () => {
+      unsubUser();
+      unsubMatches();
+      unsubOrbits();
+      unsubMsgs();
+    };
+  }, [user?.uid]);
+
+  // ── Mode Switch Animation ─────────────────────────────────────────────────
 
   const switchMode = (newMode: 'dating' | 'social') => {
     if (newMode === mode) return;
@@ -60,10 +148,12 @@ export default function Home() {
     setMode(newMode);
   };
 
+  // ── Sign Out ──────────────────────────────────────────────────────────────
+
   const handleSignOut = async () => {
     Alert.alert(
       'Sign Out',
-      'Are you sure you want to sign out of Pivvo??',
+      'Are you sure you want to sign out of Pivvo?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -71,20 +161,24 @@ export default function Home() {
           style: 'destructive',
           onPress: async () => {
             await signOut(auth);
-            router.push('/' as any);
-          }
-        }
+            router.replace('/' as any);
+          },
+        },
       ]
     );
   };
 
   const isDating = mode === 'dating';
 
+  // ─── Render ───────────────────────────────────────────────────────────────
+
   return (
     <Animated.View
-      style={[styles.container,
+      style={[
+        styles.container,
         { backgroundColor: isDating ? '#FFF0F0' : '#F0F8FF' },
-        { opacity: fadeAnim }]}>
+        { opacity: fadeAnim },
+      ]}>
 
       {/* Header */}
       <View style={styles.header}>
@@ -113,8 +207,7 @@ export default function Home() {
       <View style={[styles.toggleContainer,
         { backgroundColor: isDating ? '#FFE0E0' : '#E0EEFF' }]}>
         <TouchableOpacity
-          style={[styles.toggleBtn,
-            isDating && styles.toggleBtnActiveDating]}
+          style={[styles.toggleBtn, isDating && styles.toggleBtnActiveDating]}
           onPress={() => switchMode('dating')}>
           <Text style={[styles.toggleBtnText,
             isDating && styles.toggleBtnTextActive]}>
@@ -122,8 +215,7 @@ export default function Home() {
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.toggleBtn,
-            !isDating && styles.toggleBtnActiveSocial]}
+          style={[styles.toggleBtn, !isDating && styles.toggleBtnActiveSocial]}
           onPress={() => switchMode('social')}>
           <Text style={[styles.toggleBtnText,
             !isDating && styles.toggleBtnTextActive]}>
@@ -135,16 +227,14 @@ export default function Home() {
       {/* Mode Card */}
       <View style={[styles.modeCard,
         { borderColor: isDating ? '#FFD0D0' : '#C0D8FF' }]}>
-        <Text style={styles.modeCardIcon}>
-          {isDating ? '💘' : '👥'}
-        </Text>
+        <Text style={styles.modeCardIcon}>{isDating ? '💘' : '👥'}</Text>
         <Text style={styles.modeCardTitle}>
           {isDating ? 'Dating Mode' : 'Social Mode'}
         </Text>
         <Text style={styles.modeCardDesc}>
           {isDating
-            ? 'Swipe and match with people near you in Nairobi!! 📍'
-            : 'Share moments and connect with your world!! 🌍'}
+            ? 'Swipe and match with people near you in Nairobi! 📍'
+            : 'Share moments and connect with your world! 🌍'}
         </Text>
         <TouchableOpacity
           style={[styles.enterBtn,
@@ -172,9 +262,11 @@ export default function Home() {
           onPress={() => router.push('/messages' as any)}>
           <Text style={styles.quickIcon}>💬</Text>
           <Text style={styles.quickLabel}>Messages</Text>
-          {messages > 0 && (
+          {unreadMessages > 0 && (
             <View style={styles.quickBadge}>
-              <Text style={styles.quickBadgeText}>{messages}</Text>
+              <Text style={styles.quickBadgeText}>
+                {unreadMessages > 9 ? '9+' : unreadMessages}
+              </Text>
             </View>
           )}
         </TouchableOpacity>
@@ -230,7 +322,7 @@ export default function Home() {
         </TouchableOpacity>
       </View>
 
-      {/* Stats */}
+      {/* Real Stats from Firebase */}
       <View style={[styles.stats,
         { borderColor: isDating ? '#FFD0D0' : '#C0D8FF' }]}>
         <TouchableOpacity
@@ -250,7 +342,7 @@ export default function Home() {
             { color: isDating ? '#FF4458' : '#1877F2' }]}>
             {friends}
           </Text>
-          <Text style={styles.statLabel}>Friends</Text>
+          <Text style={styles.statLabel}>Orbiting</Text>
         </TouchableOpacity>
         <View style={styles.statDivider} />
         <TouchableOpacity
@@ -258,7 +350,7 @@ export default function Home() {
           onPress={() => router.push('/messages' as any)}>
           <Text style={[styles.statNumber,
             { color: isDating ? '#FF4458' : '#1877F2' }]}>
-            {messages}
+            {unreadMessages}
           </Text>
           <Text style={styles.statLabel}>Messages</Text>
         </TouchableOpacity>
