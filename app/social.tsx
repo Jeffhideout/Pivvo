@@ -125,6 +125,7 @@ export default function Social() {
 
   // Stories
   const [stories, setStories] = useState<any[]>([]);
+  const [activeStory, setActiveStory] = useState<any>(null);
   const [showStoryBox, setShowStoryBox] = useState(false);
   const [storyText, setStoryText] = useState('');
   const [storyMedia, setStoryMedia] = useState<any>(null);
@@ -207,18 +208,17 @@ export default function Social() {
   };
 
   const fetchStories = async () => {
-    try {
-      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      const snap = await getDocs(
-        query(
-          collection(firestore, 'stories'),
-          where('timestamp', '>', cutoff),
-          orderBy('timestamp', 'desc')
-        )
-      );
-      setStories(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    } catch (e) { console.error('fetchStories:', e); }
-  };
+  try {
+    const snap = await getDocs(
+      query(
+        collection(firestore, 'stories'),
+        orderBy('timestamp', 'desc'),
+        limit(20)
+      )
+    );
+    setStories(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+  } catch (e) { console.error('fetchStories:', e); }
+};
 
   const fetchSuggestedUsers = async () => {
     if (!user) return;
@@ -572,17 +572,12 @@ export default function Social() {
   };
 
   const handleStoryPress = (story: any) => {
-    if (story.isYou) { setShowStoryBox(true); return; }
-    if (story.mediaUrl) {
-      Alert.alert(
-        `✨ ${story.displayName || story.username}'s Spark`,
-        story.content || 'No caption',
-        [{ text: 'Close' }]
-      );
-    } else {
-      Alert.alert(`✨ ${story.displayName || story.username}'s Spark`, story.content || 'No content.');
-    }
-  };
+  if (story.isYou) { 
+    setShowStoryBox(true); 
+    return; 
+  }
+  setActiveStory(story);
+};
 
   // ── Zones ──────────────────────────────────────────────────────────────────
 
@@ -792,7 +787,18 @@ export default function Social() {
   const activeZoneData = ALL_ZONES.find(z => z.id === activeZoneId);
 
   // ─── Render ───────────────────────────────────────────────────────────────
-
+if (activeStory) {
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+      <TouchableOpacity style={{ position: 'absolute', top: 50, right: 20 }} onPress={() => setActiveStory(null)}>
+        <Text style={{ color: '#fff', fontSize: 30 }}>✕</Text>
+      </TouchableOpacity>
+      <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 16 }}>✨ {activeStory.displayName}'s Spark</Text>
+      {activeStory.mediaUrl ? <Image source={{ uri: activeStory.mediaUrl }} style={{ width: 350, height: 500, borderRadius: 16 }} resizeMode="cover" /> : null}
+      {activeStory.content ? <Text style={{ color: '#fff', fontSize: 16, textAlign: 'center', padding: 24 }}>{activeStory.content}</Text> : null}
+    </View>
+  );
+}
   return (
     <KeyboardAvoidingView
       style={styles.container}

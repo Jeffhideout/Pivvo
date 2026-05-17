@@ -3,24 +3,21 @@ import {
   addDoc,
   collection,
   doc,
-  getDoc,
   getDocs,
   increment,
-  limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   updateDoc,
-  where
+  where,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -28,12 +25,15 @@ import { auth, firestore } from '../firebaseConfig';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+const MPESA_NUMBER = '0119141081';
+const WHATSAPP_NUMBER = '254769058707';
+
 const COIN_PACKAGES = [
-  { id: '1', name: 'Starter Pack', coins: 50, price: '$0.99', ksh: 'KSH 130', popular: false, bonus: 0, color: '#FF8C00' },
-  { id: '2', name: 'Bronze Pack', coins: 150, price: '$2.99', ksh: 'KSH 390', popular: false, bonus: 10, color: '#CD7F32' },
-  { id: '3', name: 'Silver Pack', coins: 350, price: '$4.99', ksh: 'KSH 650', popular: true, bonus: 50, color: '#C0C0C0' },
-  { id: '4', name: 'Gold Pack', coins: 800, price: '$9.99', ksh: 'KSH 1,300', popular: false, bonus: 100, color: '#FFD700' },
-  { id: '5', name: 'Diamond Pack', coins: 2000, price: '$19.99', ksh: 'KSH 2,600', popular: false, bonus: 300, color: '#00BFFF' },
+  { id: '1', name: 'Starter Pack', coins: 50, bonus: 0, ksh: 'KSH 130', popular: false, color: '#FF8C00' },
+  { id: '2', name: 'Bronze Pack', coins: 150, bonus: 10, ksh: 'KSH 390', popular: false, color: '#CD7F32' },
+  { id: '3', name: 'Silver Pack', coins: 350, bonus: 50, ksh: 'KSH 650', popular: true, color: '#C0C0C0' },
+  { id: '4', name: 'Gold Pack', coins: 800, bonus: 100, ksh: 'KSH 1,300', popular: false, color: '#FFD700' },
+  { id: '5', name: 'Diamond Pack', coins: 2000, bonus: 300, ksh: 'KSH 2,600', popular: false, color: '#00BFFF' },
 ];
 
 const COIN_FEATURES = [
@@ -73,283 +73,176 @@ export default function Coins() {
 
   const [coins, setCoins] = useState(0);
   const [activeTab, setActiveTab] = useState<'buy' | 'spend' | 'earn'>('buy');
-  const [transactions, setTransactions] = useState<any[]>([]);
-  const [claimedTasks, setClaimedTasks] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [purchasing, setPurchasing] = useState(false);
+  const [claimedTasks, setClaimedTasks] = useState<string[]>([]);
 
-  // ── Load real data ─────────────────────────────────────────────────────────
+  // Payment flow state
+  const [paymentStep, setPaymentStep] = useState(0); // 0=none, 1=instructions, 2=enter code
+  const [selectedPackage, setSelectedPackage] = useState<any>(null);
+  const [mpesaCode, setMpesaCode] = useState('');
+  const [paymentLoading, setPaymentLoading] = useState(false);
+
+  // ── Load data ──────────────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!user) return;
-
-    // Live coin balance
-    const unsubCoins = onSnapshot(doc(firestore, 'users', user.uid), (snap) => {
-      if (snap.exists()) {
-        setCoins(snap.data().coins || 0);
-      }
+    if (!user) {
       setLoading(false);
-    });
+      return;
+    }
 
-    // Load recent transactions
-    loadTransactions();
+    const unsubCoins = onSnapshot(
+      doc(firestore, 'users', user.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setCoins(snap.data().coins || 0);
+        } else {
+          setCoins(0);
+        }
+        setLoading(false);
+      },
+      (error) => {
+        console.error('coins listener:', error);
+        setLoading(false);
+      }
+    );
 
-    // Load claimed earn tasks
     loadClaimedTasks();
-
     return unsubCoins;
   }, [user?.uid]);
-
-  const loadTransactions = async () => {
-    if (!user) return;
-    try {
-      const snap = await getDocs(
-        query(
-          collection(firestore, 'coinTransactions'),
-          where('userId', '==', user.uid),
-          orderBy('timestamp', 'desc'),
-          limit(20)
-        )
-      );
-      setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    } catch (e) { console.error('loadTransactions:', e); }
-  };
 
   const loadClaimedTasks = async () => {
     if (!user) return;
     try {
       const snap = await getDocs(
-        query(
-          collection(firestore, 'earnedCoins'),
-          where('userId', '==', user.uid)
-        )
+        query(collection(firestore, 'earnedCoins'), where('userId', '==', user.uid))
       );
       setClaimedTasks(snap.docs.map(d => d.data().taskId));
-    } catch (e) { console.error('loadClaimedTasks:', e); }
-  };
-
-  // ── Add coins to Firebase ──────────────────────────────────────────────────
-
-  const addCoins = async (amount: number, reason: string, packageId?: string) => {
-    if (!user) return;
-    try {
-      await updateDoc(doc(firestore, 'users', user.uid), {
-        coins: increment(amount),
-      });
-      await addDoc(collection(firestore, 'coinTransactions'), {
-        userId: user.uid,
-        amount: +amount,
-        reason,
-        packageId: packageId || null,
-        timestamp: serverTimestamp(),
-      });
-      await loadTransactions();
     } catch (e) {
-      console.error('addCoins:', e);
-      throw e;
+      setClaimedTasks([]);
     }
   };
 
-  // ── Deduct coins from Firebase ─────────────────────────────────────────────
+  // ── Add / Deduct coins ─────────────────────────────────────────────────────
+
+  const addCoins = async (amount: number, reason: string) => {
+    if (!user) return;
+    await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(amount) });
+    await addDoc(collection(firestore, 'coinTransactions'), {
+      userId: user.uid, amount, reason, timestamp: serverTimestamp(),
+    });
+  };
 
   const deductCoins = async (amount: number, reason: string): Promise<boolean> => {
     if (!user) return false;
     if (coins < amount) {
-      Alert.alert(
-        '🪙 Not Enough Coins',
-        `${reason} costs ${amount} coins! You have ${coins} coins.\n\nBuy more coins to continue!`,
-        [
-          { text: 'Buy Coins', onPress: () => setActiveTab('buy') },
-          { text: 'Cancel', style: 'cancel' },
-        ]
-      );
+      window.alert(`Not enough coins! ${reason} costs ${amount} coins. You have ${coins} coins.`);
+      setActiveTab('buy');
       return false;
     }
-    try {
-      await updateDoc(doc(firestore, 'users', user.uid), {
-        coins: increment(-amount),
-      });
-      await addDoc(collection(firestore, 'coinTransactions'), {
-        userId: user.uid,
-        amount: -amount,
-        reason,
-        timestamp: serverTimestamp(),
-      });
-      await loadTransactions();
-      return true;
-    } catch (e) {
-      console.error('deductCoins:', e);
-      return false;
-    }
+    await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(-amount) });
+    await addDoc(collection(firestore, 'coinTransactions'), {
+      userId: user.uid, amount: -amount, reason, timestamp: serverTimestamp(),
+    });
+    return true;
   };
 
-  // ── Handle Buy ─────────────────────────────────────────────────────────────
+  // ── M-PESA Payment Flow ────────────────────────────────────────────────────
 
   const handleBuy = (pkg: any) => {
-    const total = pkg.coins + pkg.bonus;
-    Alert.alert(
-      `Buy ${pkg.name}?`,
-      `Get ${pkg.coins} coins${pkg.bonus ? ` + ${pkg.bonus} bonus` : ''} for ${pkg.price} (${pkg.ksh})\n\nPay via M-PESA or Card?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: '📱 Pay via M-PESA',
-          onPress: () => {
-            Alert.alert(
-              '📱 M-PESA Payment',
-              `An STK Push will be sent to your phone!\n\nAmount: ${pkg.ksh}\n\nEnter your M-PESA PIN to complete!`,
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Confirm!',
-                  onPress: async () => {
-                    setPurchasing(true);
-                    try {
-                      await addCoins(
-                        total,
-                        `Purchased ${pkg.name} (${pkg.coins} + ${pkg.bonus} bonus)`,
-                        pkg.id
-                      );
-                      // Log purchase
-                      await addDoc(collection(firestore, 'purchases'), {
-                        userId: user!.uid,
-                        packageId: pkg.id,
-                        packageName: pkg.name,
-                        coins: total,
-                        price: pkg.price,
-                        ksh: pkg.ksh,
-                        method: 'mpesa',
-                        status: 'completed',
-                        timestamp: serverTimestamp(),
-                      });
-                      Alert.alert(
-                        '🎉 Coins Added!',
-                        `${total} Pivvo Coins have been added to your account! Happy swiping! 💘`
-                      );
-                    } catch (e) {
-                      Alert.alert('Error', 'Could not complete purchase. Please try again.');
-                    } finally {
-                      setPurchasing(false);
-                    }
-                  },
-                },
-              ]
-            );
-          },
-        },
-        {
-          text: '💳 Pay via Card',
-          onPress: () => Alert.alert('Card Payment', 'Card payment coming soon! Use M-PESA for now! 📱'),
-        },
-      ]
-    );
+    setSelectedPackage({ ...pkg, total: pkg.coins + pkg.bonus });
+    setPaymentStep(1);
   };
 
-  // ── Handle Feature Use ─────────────────────────────────────────────────────
-
-  const handleUseFeature = (feature: any) => {
-    Alert.alert(
-      `Use ${feature.name}?`,
-      `This will cost ${feature.cost} coins. You have ${coins} coins.\n\n${feature.desc}`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: `Use — ${feature.cost} 🪙`,
-          onPress: async () => {
-            const ok = await deductCoins(feature.cost, `Used ${feature.name}`);
-            if (ok) {
-              // Save feature activation to Firebase
-              await addDoc(collection(firestore, 'featureActivations'), {
-                userId: user!.uid,
-                feature: feature.name,
-                cost: feature.cost,
-                timestamp: serverTimestamp(),
-                expiresAt: feature.name === 'Profile Boost'
-                  ? new Date(Date.now() + 30 * 60 * 1000)
-                  : feature.name === 'Swipe Surge'
-                    ? new Date(Date.now() + 24 * 60 * 60 * 1000)
-                    : null,
-              });
-              Alert.alert('✅ Activated!', `${feature.icon} ${feature.name} is now active! ${feature.desc}`);
-            }
-          },
-        },
-      ]
-    );
+  const handleConfirmPayment = async () => {
+    if (!mpesaCode.trim() || mpesaCode.length < 6) {
+      window.alert('Please enter a valid M-PESA transaction code (e.g. QGH7X12345)');
+      return;
+    }
+    if (!user || !selectedPackage) return;
+    setPaymentLoading(true);
+    try {
+      await addDoc(collection(firestore, 'paymentRequests'), {
+        userId: user.uid,
+        userName: user.displayName || 'User',
+        userEmail: user.email || '',
+        packageId: selectedPackage.id,
+        packageName: selectedPackage.name,
+        coins: selectedPackage.total,
+        amount: selectedPackage.ksh,
+        mpesaCode: mpesaCode.trim().toUpperCase(),
+        status: 'pending',
+        timestamp: serverTimestamp(),
+      });
+      setPaymentStep(0);
+      setMpesaCode('');
+      setSelectedPackage(null);
+      window.alert(
+        `✅ Payment request submitted!\n\nTransaction Code: ${mpesaCode.toUpperCase()}\nCoins: ${selectedPackage.total} 🪙\n\nYour coins will be added within 1-2 hours after verification.\n\nNeed faster help? WhatsApp: +${WHATSAPP_NUMBER}`
+      );
+    } catch (e) {
+      window.alert('Error submitting payment. Please try again or WhatsApp us at +' + WHATSAPP_NUMBER);
+    } finally {
+      setPaymentLoading(false);
+    }
   };
 
-  // ── Handle Earn Task ───────────────────────────────────────────────────────
+  // ── Spend feature ──────────────────────────────────────────────────────────
+
+  const handleUseFeature = async (feature: any) => {
+    const confirm = window.confirm(
+      `Use ${feature.name}?\n\nCosts ${feature.cost} coins. You have ${coins} coins.\n\n${feature.desc}\n\nClick OK to confirm.`
+    );
+    if (!confirm) return;
+    const ok = await deductCoins(feature.cost, `Used ${feature.name}`);
+    if (ok) {
+      await addDoc(collection(firestore, 'featureActivations'), {
+        userId: user!.uid,
+        feature: feature.name,
+        cost: feature.cost,
+        timestamp: serverTimestamp(),
+      });
+      window.alert(`✅ ${feature.icon} ${feature.name} activated!\n${feature.desc}`);
+    }
+  };
+
+  // ── Earn task ──────────────────────────────────────────────────────────────
 
   const handleEarnTask = async (task: any) => {
     if (!user) return;
-
-    // Check if already claimed (for one-time tasks)
     const oneTimeTasks = ['complete_profile', 'verify_photo', 'first_match'];
     if (oneTimeTasks.includes(task.id) && claimedTasks.includes(task.id)) {
-      Alert.alert('Already Claimed', `You already earned coins for "${task.label}"!`);
+      window.alert(`You already claimed "${task.label}"!`);
       return;
     }
-
-    // Daily login — check if claimed today
     if (task.id === 'daily_login') {
       const today = new Date().toDateString();
-      const snap = await getDocs(
-        query(
-          collection(firestore, 'earnedCoins'),
-          where('userId', '==', user.uid),
-          where('taskId', '==', 'daily_login'),
-          where('date', '==', today)
-        )
-      );
+      const snap = await getDocs(query(
+        collection(firestore, 'earnedCoins'),
+        where('userId', '==', user.uid),
+        where('taskId', '==', 'daily_login'),
+        where('date', '==', today)
+      ));
       if (!snap.empty) {
-        Alert.alert('Already Claimed', 'Come back tomorrow for your daily bonus! 📅');
+        window.alert('Daily bonus already claimed! Come back tomorrow 📅');
         return;
       }
     }
-
-    // Verify profile complete for that task
-    if (task.id === 'complete_profile') {
-      const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
-      if (!snap.exists()) {
-        Alert.alert(
-          'Complete Your Profile First',
-          'Fill in your dating profile to earn this reward!',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Go to Profile', onPress: () => router.push('/dating-profile' as any) },
-          ]
-        );
-        return;
-      }
+    const confirm = window.confirm(`Earn ${task.coins} free coins!\n\n${task.desc}\n\nClick OK to claim!`);
+    if (!confirm) return;
+    try {
+      await addCoins(task.coins, `Earned: ${task.label}`);
+      await addDoc(collection(firestore, 'earnedCoins'), {
+        userId: user.uid,
+        taskId: task.id,
+        coins: task.coins,
+        date: new Date().toDateString(),
+        timestamp: serverTimestamp(),
+      });
+      setClaimedTasks(prev => [...prev, task.id]);
+      window.alert(`🎉 You earned ${task.coins} free Pivvo Coins!`);
+    } catch (e) {
+      window.alert('Error claiming coins. Please try again.');
     }
-
-    Alert.alert(
-      `${task.icon} ${task.label}`,
-      `Earn ${task.coins} free coins!\n\n${task.desc}`,
-      [
-        { text: 'Later', style: 'cancel' },
-        {
-          text: 'Claim! 🪙',
-          onPress: async () => {
-            try {
-              await addCoins(task.coins, `Earned: ${task.label}`);
-              // Record claimed task
-              await addDoc(collection(firestore, 'earnedCoins'), {
-                userId: user.uid,
-                taskId: task.id,
-                coins: task.coins,
-                date: new Date().toDateString(),
-                timestamp: serverTimestamp(),
-              });
-              setClaimedTasks(prev => [...prev, task.id]);
-              Alert.alert('🎉 Coins Earned!', `You earned ${task.coins} free Pivvo Coins! Keep going! 💪`);
-            } catch (e) {
-              Alert.alert('Error', 'Could not claim coins. Please try again.');
-            }
-          },
-        },
-      ]
-    );
   };
 
   // ─── Render ────────────────────────────────────────────────────────────────
@@ -361,6 +254,103 @@ export default function Coins() {
       </View>
     );
   }
+
+  // ── M-PESA Payment Modal ───────────────────────────────────────────────────
+
+  if (paymentStep === 1 && selectedPackage) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => { setPaymentStep(0); setSelectedPackage(null); }}>
+            <Text style={styles.backText}>← Back</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>📱 M-PESA Payment</Text>
+          <View style={{ width: 60 }} />
+        </View>
+        <ScrollView style={{ flex: 1 }}>
+          <View style={styles.paymentCard}>
+            <Text style={styles.paymentTitle}>💰 {selectedPackage.name}</Text>
+            <Text style={styles.paymentCoins}>🪙 {selectedPackage.total} Coins</Text>
+            <Text style={styles.paymentAmount}>{selectedPackage.ksh}</Text>
+
+            <View style={styles.paymentSteps}>
+              <Text style={styles.paymentStepsTitle}>📱 How to Pay:</Text>
+
+              <View style={styles.paymentStep}>
+                <View style={styles.stepNum}><Text style={styles.stepNumText}>1</Text></View>
+                <View style={styles.stepInfo}>
+                  <Text style={styles.stepTitle}>Open M-PESA on your phone</Text>
+                  <Text style={styles.stepDesc}>Go to M-PESA → Send Money → Enter Number</Text>
+                </View>
+              </View>
+
+              <View style={styles.paymentStep}>
+                <View style={styles.stepNum}><Text style={styles.stepNumText}>2</Text></View>
+                <View style={styles.stepInfo}>
+                  <Text style={styles.stepTitle}>Send to this number:</Text>
+                  <View style={styles.mpesaNumberBox}>
+                    <Text style={styles.mpesaNumber}>{MPESA_NUMBER}</Text>
+                    <Text style={styles.mpesaName}>Jeff (Pivvo)</Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.paymentStep}>
+                <View style={styles.stepNum}><Text style={styles.stepNumText}>3</Text></View>
+                <View style={styles.stepInfo}>
+                  <Text style={styles.stepTitle}>Amount to send:</Text>
+                  <Text style={styles.paymentAmountBig}>{selectedPackage.ksh}</Text>
+                </View>
+              </View>
+
+              <View style={styles.paymentStep}>
+                <View style={styles.stepNum}><Text style={styles.stepNumText}>4</Text></View>
+                <View style={styles.stepInfo}>
+                  <Text style={styles.stepTitle}>Enter M-PESA code below</Text>
+                  <Text style={styles.stepDesc}>After paying, enter the transaction code from your M-PESA SMS (e.g. QGH7X12345)</Text>
+                </View>
+              </View>
+            </View>
+
+            <TextInput
+              style={styles.mpesaCodeInput}
+              placeholder="Enter M-PESA code (e.g. QGH7X12345)"
+              placeholderTextColor="#999"
+              value={mpesaCode}
+              onChangeText={text => setMpesaCode(text.toUpperCase())}
+              autoCapitalize="characters"
+              maxLength={15}
+            />
+
+            <TouchableOpacity
+              style={[styles.confirmBtn, paymentLoading && { opacity: 0.7 }]}
+              onPress={handleConfirmPayment}
+              disabled={paymentLoading}>
+              {paymentLoading
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Text style={styles.confirmBtnText}>✅ Confirm Payment</Text>}
+            </TouchableOpacity>
+
+            <View style={styles.whatsappHelp}>
+              <Text style={styles.whatsappHelpText}>
+                Need help? WhatsApp us at{'\n'}
+                <Text style={styles.whatsappNumber}>+{WHATSAPP_NUMBER}</Text>
+              </Text>
+            </View>
+
+            <View style={styles.paymentNote}>
+              <Text style={styles.paymentNoteText}>
+                ⏱️ Coins are added within 1-2 hours after payment verification.{'\n'}
+                For instant processing send us your M-PESA screenshot on WhatsApp.
+              </Text>
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // ── Main Screen ────────────────────────────────────────────────────────────
 
   return (
     <View style={styles.container}>
@@ -381,9 +371,7 @@ export default function Coins() {
         <Text style={styles.balanceLabel}>Your Balance</Text>
         <Text style={styles.balanceAmount}>🪙 {coins}</Text>
         <Text style={styles.balanceName}>{user?.displayName || 'Pivvo User'}</Text>
-        <Text style={styles.balanceSubtext}>
-          Use coins to unlock premium dating features!
-        </Text>
+        <Text style={styles.balanceSubtext}>Use coins to unlock premium dating features!</Text>
         <TouchableOpacity style={styles.buyMoreBtn} onPress={() => setActiveTab('buy')}>
           <Text style={styles.buyMoreBtnText}>+ Buy More Coins</Text>
         </TouchableOpacity>
@@ -396,8 +384,7 @@ export default function Coins() {
           { key: 'spend', label: '✨ Spend' },
           { key: 'earn', label: '🎁 Earn Free' },
         ].map(tab => (
-          <TouchableOpacity
-            key={tab.key}
+          <TouchableOpacity key={tab.key}
             style={[styles.tab, activeTab === tab.key && styles.tabActive]}
             onPress={() => setActiveTab(tab.key as any)}>
             <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
@@ -414,22 +401,13 @@ export default function Coins() {
           <View style={styles.tabContent}>
             <Text style={styles.sectionTitle}>Choose a Package</Text>
             <Text style={styles.sectionSubtitle}>
-              Pay with M-PESA — fast, safe and trusted! 📱
+              Pay with M-PESA to {MPESA_NUMBER} — fast and easy! 📱
             </Text>
 
-            {purchasing && (
-              <View style={styles.purchasingBanner}>
-                <ActivityIndicator color="#fff" size="small" />
-                <Text style={styles.purchasingText}>Processing payment...</Text>
-              </View>
-            )}
-
             {COIN_PACKAGES.map(pkg => (
-              <TouchableOpacity
-                key={pkg.id}
+              <TouchableOpacity key={pkg.id}
                 style={[styles.packageCard, pkg.popular && styles.popularCard]}
-                onPress={() => handleBuy(pkg)}
-                disabled={purchasing}>
+                onPress={() => handleBuy(pkg)}>
                 {pkg.popular && (
                   <View style={styles.popularBadge}>
                     <Text style={styles.popularText}>⭐ MOST POPULAR</Text>
@@ -448,10 +426,9 @@ export default function Coins() {
                   </View>
                 </View>
                 <View style={styles.packageRight}>
-                  <Text style={[styles.packagePrice, pkg.popular && { color: '#FF4458' }]}>
-                    {pkg.price}
+                  <Text style={[styles.packageKsh, pkg.popular && { color: '#FF4458', fontWeight: '700' }]}>
+                    {pkg.ksh}
                   </Text>
-                  <Text style={styles.packageKsh}>{pkg.ksh}</Text>
                   <View style={[styles.buyBtn, { backgroundColor: pkg.popular ? '#FF4458' : '#FFF0F0' }]}>
                     <Text style={[styles.buyBtnText, { color: pkg.popular ? '#fff' : '#FF4458' }]}>
                       Buy →
@@ -461,33 +438,15 @@ export default function Coins() {
               </TouchableOpacity>
             ))}
 
-            {/* Transaction History */}
-            {transactions.length > 0 && (
-              <>
-                <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Recent Transactions</Text>
-                {transactions.slice(0, 5).map(tx => (
-                  <View key={tx.id} style={styles.txCard}>
-                    <Text style={styles.txIcon}>{tx.amount > 0 ? '➕' : '➖'}</Text>
-                    <View style={styles.txInfo}>
-                      <Text style={styles.txReason}>{tx.reason}</Text>
-                      <Text style={styles.txDate}>
-                        {tx.timestamp?.toDate?.()?.toLocaleDateString() || 'Recently'}
-                      </Text>
-                    </View>
-                    <Text style={[styles.txAmount,
-                      { color: tx.amount > 0 ? '#00cc44' : '#FF4458' }]}>
-                      {tx.amount > 0 ? '+' : ''}{tx.amount} 🪙
-                    </Text>
-                  </View>
-                ))}
-              </>
-            )}
-
-            <View style={styles.paymentNote}>
-              <Text style={styles.paymentNoteTitle}>💳 Payment Methods</Text>
-              <Text style={styles.paymentNoteText}>📱 M-PESA — Instant and free</Text>
-              <Text style={styles.paymentNoteText}>💳 Card — Coming soon</Text>
-              <Text style={styles.paymentNoteText}>🏦 Bank Transfer — Coming soon</Text>
+            <View style={styles.paymentInfoCard}>
+              <Text style={styles.paymentInfoTitle}>📱 How Payments Work</Text>
+              <Text style={styles.paymentInfoText}>
+                1. Choose a package and tap Buy{'\n'}
+                2. Send the amount via M-PESA to <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>{'\n'}
+                3. Enter your M-PESA transaction code{'\n'}
+                4. Coins added within 1-2 hours{'\n\n'}
+                💬 Need instant help? WhatsApp: +{WHATSAPP_NUMBER}
+              </Text>
             </View>
           </View>
         )}
@@ -501,15 +460,12 @@ export default function Coins() {
             </Text>
             <View style={styles.featuresGrid}>
               {COIN_FEATURES.map(feature => (
-                <TouchableOpacity
-                  key={feature.name}
-                  style={[styles.featureCard,
-                    coins < feature.cost && styles.featureCardDisabled]}
+                <TouchableOpacity key={feature.name}
+                  style={[styles.featureCard, coins < feature.cost && styles.featureCardDisabled]}
                   onPress={() => handleUseFeature(feature)}>
                   <Text style={styles.featureIcon}>{feature.icon}</Text>
                   <Text style={styles.featureName}>{feature.name}</Text>
-                  <Text style={[styles.featureCost,
-                    coins < feature.cost && styles.featureCostDisabled]}>
+                  <Text style={[styles.featureCost, coins < feature.cost && styles.featureCostDisabled]}>
                     🪙 {feature.cost}
                   </Text>
                   <Text style={styles.featureDesc}>{feature.desc}</Text>
@@ -531,13 +487,12 @@ export default function Coins() {
             <Text style={styles.sectionSubtitle}>
               Complete these activities to earn free Pivvo Coins!
             </Text>
-            {EARN_TASKS.map((task) => {
+            {EARN_TASKS.map(task => {
               const oneTime = ['complete_profile', 'verify_photo', 'first_match'].includes(task.id);
               const claimed = claimedTasks.includes(task.id);
               return (
-                <TouchableOpacity
-                  key={task.id}
-                  style={[styles.earnCard, claimed && styles.earnCardClaimed]}
+                <TouchableOpacity key={task.id}
+                  style={[styles.earnCard, claimed && oneTime && styles.earnCardClaimed]}
                   onPress={() => handleEarnTask(task)}
                   disabled={oneTime && claimed}>
                   <View style={styles.earnIconContainer}>
@@ -551,8 +506,7 @@ export default function Coins() {
                     )}
                   </View>
                   <View style={styles.earnCoins}>
-                    <Text style={[styles.earnCoinsText,
-                      claimed && oneTime && { color: '#ccc' }]}>
+                    <Text style={[styles.earnCoinsText, claimed && oneTime && { color: '#ccc' }]}>
                       +{task.coins}
                     </Text>
                     <Text style={styles.earnCoinsLabel}>🪙</Text>
@@ -560,13 +514,6 @@ export default function Coins() {
                 </TouchableOpacity>
               );
             })}
-
-            <View style={styles.coinPsychCard}>
-              <Text style={styles.coinPsychTitle}>💡 Did You Know?</Text>
-              <Text style={styles.coinPsychText}>
-                You can earn up to 105 free coins just by completing your profile, verifying your photo and inviting 3 friends! That's enough for a Profile Boost AND a Super Like!
-              </Text>
-            </View>
           </View>
         )}
 
@@ -605,9 +552,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 6 },
   sectionSubtitle: { fontSize: 14, color: '#888', marginBottom: 20, lineHeight: 22 },
 
-  purchasingBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FF4458', borderRadius: 12, padding: 12, marginBottom: 16 },
-  purchasingText: { color: '#fff', fontSize: 14, fontWeight: '600' },
-
+  // Package cards
   packageCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#FFE0E0', position: 'relative', overflow: 'hidden' },
   popularCard: { borderColor: '#FF4458', borderWidth: 2, backgroundColor: '#FFF8F8' },
   popularBadge: { position: 'absolute', top: 0, right: 0, backgroundColor: '#FF4458', paddingVertical: 4, paddingHorizontal: 12, borderBottomLeftRadius: 12 },
@@ -618,23 +563,41 @@ const styles = StyleSheet.create({
   packageCoins: { fontSize: 18, fontWeight: 'bold', color: '#333' },
   packageName: { fontSize: 13, color: '#888' },
   packageBonus: { fontSize: 12, color: '#00cc44', fontWeight: '700' },
-  packageRight: { alignItems: 'flex-end', gap: 4 },
-  packagePrice: { fontSize: 18, fontWeight: '700', color: '#333' },
-  packageKsh: { fontSize: 12, color: '#888', marginBottom: 4 },
+  packageRight: { alignItems: 'flex-end', gap: 6 },
+  packageKsh: { fontSize: 16, color: '#333', fontWeight: '600' },
   buyBtn: { borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 },
   buyBtnText: { fontSize: 13, fontWeight: '700' },
 
-  txCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 8, gap: 12, borderWidth: 1, borderColor: '#FFE0E0' },
-  txIcon: { fontSize: 20 },
-  txInfo: { flex: 1 },
-  txReason: { fontSize: 14, color: '#333', fontWeight: '500' },
-  txDate: { fontSize: 12, color: '#999', marginTop: 2 },
-  txAmount: { fontSize: 15, fontWeight: '700' },
+  // Payment flow
+  paymentCard: { margin: 16, backgroundColor: '#fff', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#FFE0E0' },
+  paymentTitle: { fontSize: 22, fontWeight: 'bold', color: '#333', textAlign: 'center', marginBottom: 4 },
+  paymentCoins: { fontSize: 32, fontWeight: 'bold', color: '#FF4458', textAlign: 'center', marginBottom: 4 },
+  paymentAmount: { fontSize: 18, color: '#666', textAlign: 'center', marginBottom: 24 },
+  paymentSteps: { marginBottom: 20 },
+  paymentStepsTitle: { fontSize: 16, fontWeight: '700', color: '#333', marginBottom: 16 },
+  paymentStep: { flexDirection: 'row', gap: 12, marginBottom: 16, alignItems: 'flex-start' },
+  stepNum: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  stepNumText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  stepInfo: { flex: 1 },
+  stepTitle: { fontSize: 14, fontWeight: '700', color: '#333', marginBottom: 4 },
+  stepDesc: { fontSize: 13, color: '#888', lineHeight: 20 },
+  mpesaNumberBox: { backgroundColor: '#FFF0F0', borderRadius: 12, padding: 12, marginTop: 6, borderWidth: 1, borderColor: '#FFD0D0' },
+  mpesaNumber: { fontSize: 24, fontWeight: 'bold', color: '#FF4458', textAlign: 'center' },
+  mpesaName: { fontSize: 13, color: '#888', textAlign: 'center', marginTop: 2 },
+  paymentAmountBig: { fontSize: 28, fontWeight: 'bold', color: '#00cc44', marginTop: 4 },
+  mpesaCodeInput: { borderWidth: 2, borderColor: '#FF4458', borderRadius: 12, padding: 14, fontSize: 18, color: '#333', textAlign: 'center', marginBottom: 16, backgroundColor: '#FFF8F8', letterSpacing: 2 },
+  confirmBtn: { backgroundColor: '#FF4458', borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  confirmBtnText: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  whatsappHelp: { backgroundColor: '#25D366' + '22', borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: '#25D366' + '44', alignItems: 'center' },
+  whatsappHelpText: { fontSize: 14, color: '#333', textAlign: 'center', lineHeight: 22 },
+  whatsappNumber: { fontSize: 16, fontWeight: '700', color: '#25D366' },
+  paymentNote: { backgroundColor: '#f5f5f5', borderRadius: 12, padding: 14 },
+  paymentNoteText: { fontSize: 13, color: '#666', lineHeight: 20 },
+  paymentInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
+  paymentInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
+  paymentInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
 
-  paymentNote: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
-  paymentNoteTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 8 },
-  paymentNoteText: { fontSize: 14, color: '#666', lineHeight: 24 },
-
+  // Features
   featuresGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   featureCard: { backgroundColor: '#fff', borderRadius: 16, padding: 14, width: '47%', alignItems: 'center', borderWidth: 1, borderColor: '#FFE0E0', position: 'relative', overflow: 'hidden' },
   featureCardDisabled: { opacity: 0.6 },
@@ -646,6 +609,7 @@ const styles = StyleSheet.create({
   featureLocked: { position: 'absolute', top: 6, right: 6 },
   featureLockedText: { fontSize: 14 },
 
+  // Earn
   earnCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 10, gap: 12, borderWidth: 1, borderColor: '#FFE0E0' },
   earnCardClaimed: { opacity: 0.6, backgroundColor: '#f9f9f9' },
   earnIconContainer: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#FFF0F0', alignItems: 'center', justifyContent: 'center' },
@@ -657,8 +621,4 @@ const styles = StyleSheet.create({
   earnCoins: { alignItems: 'center' },
   earnCoinsText: { fontSize: 20, fontWeight: 'bold', color: '#FF4458' },
   earnCoinsLabel: { fontSize: 16 },
-
-  coinPsychCard: { backgroundColor: '#FFF0F0', borderRadius: 16, padding: 20, marginTop: 8, borderWidth: 1, borderColor: '#FFD0D0' },
-  coinPsychTitle: { fontSize: 16, fontWeight: '700', color: '#333', marginBottom: 8 },
-  coinPsychText: { fontSize: 14, color: '#555', lineHeight: 22 },
 });
