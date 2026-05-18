@@ -12,9 +12,9 @@ export default function Index() {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setLoading(false);
       if (user) {
-        router.push('/home' as any);
+        router.replace('/home' as any);
       } else {
-        router.push('/onboarding' as any);
+        router.replace('/onboarding' as any);
       }
     });
     return unsubscribe;
