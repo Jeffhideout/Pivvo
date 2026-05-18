@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -64,7 +65,70 @@ const EARN_TASKS = [
   { id: 'weekly_active', icon: '🗓️', label: 'Weekly Active', coins: 15, desc: 'Be active 5 days in a row', oneTime: false },
 ];
 
-// ─── Component ────────────────────────────────────────────────────────────────
+// ─── Custom Modal Component ───────────────────────────────────────────────────
+
+interface AppModalProps {
+  visible: boolean;
+  icon?: string;
+  title: string;
+  message: string;
+  confirmText?: string;
+  cancelText?: string;
+  onConfirm: () => void;
+  onCancel?: () => void;
+  confirmColor?: string;
+  loading?: boolean;
+  children?: React.ReactNode;
+}
+
+function AppModal({
+  visible, icon, title, message, confirmText = 'OK',
+  cancelText, onConfirm, onCancel, confirmColor = '#FF4458',
+  loading = false, children,
+}: AppModalProps) {
+  return (
+    <Modal visible={visible} transparent animationType="fade">
+      <View style={modalStyles.overlay}>
+        <View style={modalStyles.box}>
+          {icon && <Text style={modalStyles.icon}>{icon}</Text>}
+          <Text style={modalStyles.title}>{title}</Text>
+          <Text style={modalStyles.message}>{message}</Text>
+          {children}
+          <View style={modalStyles.buttons}>
+            {cancelText && onCancel && (
+              <TouchableOpacity style={modalStyles.cancelBtn} onPress={onCancel}>
+                <Text style={modalStyles.cancelBtnText}>{cancelText}</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[modalStyles.confirmBtn, { backgroundColor: confirmColor }, loading && { opacity: 0.7 }]}
+              onPress={onConfirm}
+              disabled={loading}>
+              {loading
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Text style={modalStyles.confirmBtnText}>{confirmText}</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const modalStyles = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  box: { backgroundColor: '#fff', borderRadius: 20, padding: 24, width: '100%', maxWidth: 400, alignItems: 'center' },
+  icon: { fontSize: 48, marginBottom: 12 },
+  title: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 8, textAlign: 'center' },
+  message: { fontSize: 15, color: '#555', textAlign: 'center', lineHeight: 24, marginBottom: 20 },
+  buttons: { flexDirection: 'row', gap: 12, width: '100%' },
+  cancelBtn: { flex: 1, height: 48, borderRadius: 12, borderWidth: 1, borderColor: '#ddd', alignItems: 'center', justifyContent: 'center' },
+  cancelBtnText: { fontSize: 15, color: '#666', fontWeight: '600' },
+  confirmBtn: { flex: 1, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  confirmBtnText: { fontSize: 15, color: '#fff', fontWeight: '700' },
+});
+
+// ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function Coins() {
   const router = useRouter();
@@ -82,13 +146,40 @@ export default function Coins() {
   const [mpesaCode, setMpesaCode] = useState('');
   const [paymentLoading, setPaymentLoading] = useState(false);
 
-  // ── Load real coin balance from Firebase ───────────────────────────────────
+  // Modal state
+  const [modal, setModal] = useState({
+    visible: false,
+    icon: '',
+    title: '',
+    message: '',
+    confirmText: 'OK',
+    cancelText: '',
+    confirmColor: '#FF4458',
+    onConfirm: () => {},
+    onCancel: () => {},
+  });
+
+  // ── Show modal helper ──────────────────────────────────────────────────────
+
+  const showModal = (config: Partial<typeof modal>) => {
+    setModal(prev => ({
+      ...prev,
+      visible: true,
+      cancelText: '',
+      confirmText: 'OK',
+      confirmColor: '#FF4458',
+      onCancel: () => setModal(m => ({ ...m, visible: false })),
+      onConfirm: () => setModal(m => ({ ...m, visible: false })),
+      ...config,
+    }));
+  };
+
+  const hideModal = () => setModal(m => ({ ...m, visible: false }));
+
+  // ── Load data ──────────────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+    if (!user) { setLoading(false); return; }
     const unsub = onSnapshot(
       doc(firestore, 'users', user.uid),
       (snap) => {
@@ -108,67 +199,69 @@ export default function Coins() {
         query(collection(firestore, 'earnedCoins'), where('userId', '==', user.uid))
       );
       setClaimedTasks(snap.docs.map(d => d.data().taskId));
-    } catch (e) {
-      setClaimedTasks([]);
-    }
+    } catch (e) { setClaimedTasks([]); }
   };
 
-  // ── Deduct coins — used for spending features ──────────────────────────────
+  // ── Deduct coins ───────────────────────────────────────────────────────────
 
   const deductCoins = async (amount: number, reason: string): Promise<boolean> => {
     if (!user) return false;
     if (coins < amount) {
-      window.alert(`Not enough coins!\n\n${reason} costs ${amount} coins.\nYou have ${coins} coins.\n\nBuy more coins to continue.`);
-      setActiveTab('buy');
+      showModal({
+        icon: '🪙',
+        title: 'Not Enough Coins',
+        message: `You need ${amount} coins for this feature.\n\nYou currently have ${coins} coins.\n\nBuy more coins to continue!`,
+        confirmText: 'Buy Coins',
+        cancelText: 'Cancel',
+        onConfirm: () => { hideModal(); setActiveTab('buy'); },
+        onCancel: hideModal,
+      });
       return false;
     }
     try {
       await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(-amount) });
       await addDoc(collection(firestore, 'coinTransactions'), {
-        userId: user.uid,
-        amount: -amount,
-        reason,
-        timestamp: serverTimestamp(),
+        userId: user.uid, amount: -amount, reason, timestamp: serverTimestamp(),
       });
       return true;
     } catch (e) {
-      window.alert('Error spending coins. Please try again.');
+      showModal({ icon: '❌', title: 'Error', message: 'Could not spend coins. Please try again.' });
       return false;
     }
   };
 
-  // ── Add coins — ONLY called for earn tasks, NOT for purchases ─────────────
+  // ── Add earned coins ───────────────────────────────────────────────────────
 
   const addEarnedCoins = async (amount: number, reason: string) => {
     if (!user) return;
     await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(amount) });
     await addDoc(collection(firestore, 'coinTransactions'), {
-      userId: user.uid,
-      amount,
-      reason,
-      timestamp: serverTimestamp(),
+      userId: user.uid, amount, reason, timestamp: serverTimestamp(),
     });
   };
 
-  // ── BUY: Step 1 — Show payment instructions ────────────────────────────────
+  // ── BUY ────────────────────────────────────────────────────────────────────
 
   const handleBuy = (pkg: any) => {
     setSelectedPackage({ ...pkg, total: pkg.coins + pkg.bonus });
     setPaymentStep(1);
   };
 
-  // ── BUY: Step 2 — User submits M-PESA code (NO coins added here) ──────────
-
   const handleConfirmPayment = async () => {
     if (!mpesaCode.trim() || mpesaCode.length < 6) {
-      window.alert('Please enter a valid M-PESA transaction code!\n\nExample: QGH7X12345');
+      showModal({
+        icon: '⚠️',
+        title: 'Invalid Code',
+        message: 'Please enter a valid M-PESA transaction code.\n\nExample: QGH7X12345\n\nYou can find this in your M-PESA SMS after paying.',
+        confirmText: 'OK',
+      });
       return;
     }
     if (!user || !selectedPackage) return;
     setPaymentLoading(true);
     try {
-      // Save payment REQUEST only — coins are NOT added here
-      // You manually verify in Firebase and add coins yourself
+      // Save payment request ONLY — coins are NOT added here
+      // You manually verify and add coins from Firebase console
       await addDoc(collection(firestore, 'paymentRequests'), {
         userId: user.uid,
         userName: user.displayName || 'User',
@@ -178,76 +271,90 @@ export default function Coins() {
         coinsToAdd: selectedPackage.total,
         amount: selectedPackage.ksh,
         mpesaCode: mpesaCode.trim().toUpperCase(),
-        status: 'pending', // You change this to 'completed' after verifying
+        status: 'pending',
         timestamp: serverTimestamp(),
       });
-
       setPaymentStep(0);
       setMpesaCode('');
       setSelectedPackage(null);
-
-      window.alert(
-        `✅ Payment Request Submitted!\n\n` +
-        `Transaction Code: ${mpesaCode.toUpperCase()}\n` +
-        `Package: ${selectedPackage.name}\n` +
-        `Coins: ${selectedPackage.total} 🪙\n\n` +
-        `Your coins will be added within 1-2 hours after we verify your payment.\n\n` +
-        `For faster processing, WhatsApp us at:\n+${WHATSAPP_NUMBER}`
-      );
+      showModal({
+        icon: '✅',
+        title: 'Payment Request Submitted!',
+        message: `Transaction: ${mpesaCode.toUpperCase()}\nCoins: ${selectedPackage.total} 🪙\n\nYour coins will be added within 1-2 hours after we verify your M-PESA payment.\n\nFor faster processing WhatsApp:\n+${WHATSAPP_NUMBER}`,
+        confirmText: 'Got it!',
+        confirmColor: '#00cc44',
+      });
     } catch (e) {
-      console.error('handleConfirmPayment:', e);
-      window.alert('Error submitting payment request. Please try again or WhatsApp us.');
+      showModal({
+        icon: '❌',
+        title: 'Error',
+        message: 'Could not submit payment request. Please try again or WhatsApp us at +' + WHATSAPP_NUMBER,
+      });
     } finally {
       setPaymentLoading(false);
     }
   };
 
-  // ── SPEND: Use a feature with real coin deduction ─────────────────────────
+  // ── SPEND ──────────────────────────────────────────────────────────────────
 
-  const handleUseFeature = async (feature: any) => {
+  const handleUseFeature = (feature: any) => {
     if (coins < feature.cost) {
-      window.alert(
-        `Not enough coins!\n\n` +
-        `${feature.name} costs ${feature.cost} coins.\n` +
-        `You have ${coins} coins.\n\n` +
-        `Buy more coins to unlock this feature.`
-      );
-      setActiveTab('buy');
+      showModal({
+        icon: '🪙',
+        title: 'Not Enough Coins',
+        message: `${feature.icon} ${feature.name} costs ${feature.cost} coins.\n\nYou have ${coins} coins.\n\nBuy more coins to unlock this feature!`,
+        confirmText: 'Buy Coins',
+        cancelText: 'Cancel',
+        onConfirm: () => { hideModal(); setActiveTab('buy'); },
+        onCancel: hideModal,
+      });
       return;
     }
-    const confirm = window.confirm(
-      `Use ${feature.name}?\n\n` +
-      `Cost: ${feature.cost} coins\n` +
-      `Your balance: ${coins} coins\n\n` +
-      `${feature.desc}\n\n` +
-      `Click OK to confirm.`
-    );
-    if (!confirm) return;
-
-    const ok = await deductCoins(feature.cost, `Used: ${feature.name}`);
-    if (ok) {
-      await addDoc(collection(firestore, 'featureActivations'), {
-        userId: user!.uid,
-        feature: feature.name,
-        cost: feature.cost,
-        timestamp: serverTimestamp(),
-      });
-      window.alert(`✅ ${feature.icon} ${feature.name} Activated!\n\n${feature.desc}`);
-    }
+    showModal({
+      icon: feature.icon,
+      title: `Use ${feature.name}?`,
+      message: `${feature.desc}\n\nThis will cost ${feature.cost} coins.\nYour balance: ${coins} coins`,
+      confirmText: `Use — ${feature.cost} 🪙`,
+      cancelText: 'Cancel',
+      onCancel: hideModal,
+      onConfirm: async () => {
+        hideModal();
+        const ok = await deductCoins(feature.cost, `Used: ${feature.name}`);
+        if (ok) {
+          await addDoc(collection(firestore, 'featureActivations'), {
+            userId: user!.uid,
+            feature: feature.name,
+            cost: feature.cost,
+            timestamp: serverTimestamp(),
+          });
+          showModal({
+            icon: '✅',
+            title: 'Activated!',
+            message: `${feature.icon} ${feature.name} is now active!\n\n${feature.desc}`,
+            confirmText: 'Awesome!',
+            confirmColor: '#00cc44',
+          });
+        }
+      },
+    });
   };
 
-  // ── EARN: Claim coins only after verifying task completion ────────────────
+  // ── EARN ───────────────────────────────────────────────────────────────────
 
   const handleEarnTask = async (task: any) => {
     if (!user) return;
 
-    // Check one-time tasks already claimed
+    // One-time tasks already claimed
     if (task.oneTime && claimedTasks.includes(task.id)) {
-      window.alert(`You already claimed "${task.label}"!\n\nThis is a one-time reward.`);
+      showModal({
+        icon: '✅',
+        title: 'Already Claimed!',
+        message: `You already earned coins for "${task.label}".\n\nThis is a one-time reward.`,
+      });
       return;
     }
 
-    // Daily login — check if already claimed today
+    // Daily login — once per day
     if (task.id === 'daily_login') {
       const today = new Date().toDateString();
       const snap = await getDocs(query(
@@ -257,35 +364,33 @@ export default function Coins() {
         where('date', '==', today)
       ));
       if (!snap.empty) {
-        window.alert('Daily bonus already claimed today!\n\nCome back tomorrow 📅');
+        showModal({
+          icon: '📅',
+          title: 'Already Claimed Today!',
+          message: 'You already claimed your daily login bonus today.\n\nCome back tomorrow for another 5 coins! 💪',
+        });
         return;
       }
     }
 
-    // Complete profile — must actually have a dating profile saved
+    // Complete profile — must have real dating profile
     if (task.id === 'complete_profile') {
       const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
-      if (!snap.exists()) {
-        window.alert(
-          'You need to complete your Dating Profile first!\n\n' +
-          'Go to Dating Profile, fill in all fields and save it.\n' +
-          'Then come back to claim your coins.'
-        );
-        return;
-      }
-      const data = snap.data();
-      if (!data.bio || !data.age || !data.gender || !data.interests?.length) {
-        window.alert(
-          'Your Dating Profile is not complete yet!\n\n' +
-          'Make sure you have filled in:\n' +
-          '• Bio\n• Age\n• Gender\n• At least 3 interests\n\n' +
-          'Then come back to claim your coins.'
-        );
+      if (!snap.exists() || !snap.data()?.bio || !snap.data()?.age || !snap.data()?.gender) {
+        showModal({
+          icon: '💘',
+          title: 'Complete Your Profile First!',
+          message: 'You need to fill in your Dating Profile completely before claiming this reward.\n\nMake sure you have added:\n• Bio\n• Age\n• Gender\n• At least 3 interests',
+          confirmText: 'Go to Profile',
+          cancelText: 'Later',
+          onConfirm: () => { hideModal(); router.push('/dating-profile' as any); },
+          onCancel: hideModal,
+        });
         return;
       }
     }
 
-    // First match — must actually have a real match
+    // First match — must have a real match
     if (task.id === 'first_match') {
       const snap = await getDocs(query(
         collection(firestore, 'matches'),
@@ -293,16 +398,20 @@ export default function Coins() {
         where('status', '==', 'matched')
       ));
       if (snap.empty) {
-        window.alert(
-          'You need your first match before claiming this!\n\n' +
-          'Go to Dating mode and start swiping to get a match.\n' +
-          'Then come back to claim your coins.'
-        );
+        showModal({
+          icon: '💘',
+          title: 'No Match Yet!',
+          message: 'You need to get your first dating match before claiming this reward.\n\nGo to Dating mode and start swiping! 🔥',
+          confirmText: 'Go to Dating',
+          cancelText: 'Later',
+          onConfirm: () => { hideModal(); router.push('/dating' as any); },
+          onCancel: hideModal,
+        });
         return;
       }
     }
 
-    // Weekly active — check if active 5 days this week
+    // Weekly active
     if (task.id === 'weekly_active') {
       const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
       const snap = await getDocs(query(
@@ -315,41 +424,48 @@ export default function Coins() {
         return date && date > oneWeekAgo;
       });
       if (recentLogins.length < 5) {
-        window.alert(
-          `You need to be active 5 days this week!\n\n` +
-          `You have been active ${recentLogins.length} day(s) this week.\n\n` +
-          `Keep claiming your daily login bonus every day!`
-        );
+        showModal({
+          icon: '🗓️',
+          title: 'Keep Going!',
+          message: `You have been active ${recentLogins.length} day(s) this week.\n\nYou need 5 active days to claim this reward.\n\nClaim your daily login bonus every day!`,
+        });
         return;
       }
     }
 
-    // All checks passed — confirm and award coins
-    const confirm = window.confirm(
-      `Claim ${task.coins} free coins!\n\n` +
-      `Task: ${task.label}\n` +
-      `Reward: +${task.coins} 🪙\n\n` +
-      `Click OK to claim your coins!`
-    );
-    if (!confirm) return;
-
-    try {
-      await addEarnedCoins(task.coins, `Earned: ${task.label}`);
-      await addDoc(collection(firestore, 'earnedCoins'), {
-        userId: user.uid,
-        taskId: task.id,
-        coins: task.coins,
-        date: new Date().toDateString(),
-        timestamp: serverTimestamp(),
-      });
-      if (task.oneTime) {
-        setClaimedTasks(prev => [...prev, task.id]);
-      }
-      window.alert(`🎉 You earned ${task.coins} free Pivvo Coins!\n\nNew balance: ${coins + task.coins} 🪙`);
-    } catch (e) {
-      console.error('handleEarnTask:', e);
-      window.alert('Error claiming coins. Please try again.');
-    }
+    // Show claim confirmation
+    showModal({
+      icon: task.icon,
+      title: `Claim ${task.coins} Coins!`,
+      message: `Task: ${task.label}\n\nYou have completed this task and earned ${task.coins} free Pivvo Coins! 🎉`,
+      confirmText: `Claim ${task.coins} 🪙`,
+      cancelText: 'Cancel',
+      confirmColor: '#00cc44',
+      onCancel: hideModal,
+      onConfirm: async () => {
+        hideModal();
+        try {
+          await addEarnedCoins(task.coins, `Earned: ${task.label}`);
+          await addDoc(collection(firestore, 'earnedCoins'), {
+            userId: user.uid,
+            taskId: task.id,
+            coins: task.coins,
+            date: new Date().toDateString(),
+            timestamp: serverTimestamp(),
+          });
+          if (task.oneTime) setClaimedTasks(prev => [...prev, task.id]);
+          showModal({
+            icon: '🎉',
+            title: 'Coins Earned!',
+            message: `You earned ${task.coins} free Pivvo Coins!\n\nNew balance: ${coins + task.coins} 🪙\n\nKeep completing tasks to earn more!`,
+            confirmText: 'Awesome!',
+            confirmColor: '#00cc44',
+          });
+        } catch (e) {
+          showModal({ icon: '❌', title: 'Error', message: 'Could not claim coins. Please try again.' });
+        }
+      },
+    });
   };
 
   // ─── Render ────────────────────────────────────────────────────────────────
@@ -368,6 +484,18 @@ export default function Coins() {
   if (paymentStep === 1 && selectedPackage) {
     return (
       <View style={styles.container}>
+        <AppModal
+          visible={modal.visible}
+          icon={modal.icon}
+          title={modal.title}
+          message={modal.message}
+          confirmText={modal.confirmText}
+          cancelText={modal.cancelText}
+          confirmColor={modal.confirmColor}
+          onConfirm={modal.onConfirm}
+          onCancel={modal.onCancel}
+          loading={paymentLoading}
+        />
         <View style={styles.header}>
           <TouchableOpacity onPress={() => { setPaymentStep(0); setSelectedPackage(null); setMpesaCode(''); }}>
             <Text style={styles.backText}>← Back</Text>
@@ -383,47 +511,33 @@ export default function Coins() {
 
             <View style={styles.paymentSteps}>
               <Text style={styles.paymentStepsTitle}>📱 How to Pay:</Text>
-
-              <View style={styles.paymentStep}>
-                <View style={styles.stepNum}><Text style={styles.stepNumText}>1</Text></View>
-                <View style={styles.stepInfo}>
-                  <Text style={styles.stepTitle}>Open M-PESA on your phone</Text>
-                  <Text style={styles.stepDesc}>Go to M-PESA → Send Money</Text>
-                </View>
-              </View>
-
-              <View style={styles.paymentStep}>
-                <View style={styles.stepNum}><Text style={styles.stepNumText}>2</Text></View>
-                <View style={styles.stepInfo}>
-                  <Text style={styles.stepTitle}>Send money to:</Text>
-                  <View style={styles.mpesaNumberBox}>
-                    <Text style={styles.mpesaNumber}>{MPESA_NUMBER}</Text>
-                    <Text style={styles.mpesaName}>Jeff (Pivvo)</Text>
+              {[
+                { n: '1', title: 'Open M-PESA on your phone', desc: 'Go to M-PESA → Send Money' },
+                { n: '2', title: `Send to: ${MPESA_NUMBER}`, desc: 'Jeff (Pivvo)' },
+                { n: '3', title: `Amount: ${selectedPackage.ksh}`, desc: 'Send the exact amount' },
+                { n: '4', title: 'Enter M-PESA code below', desc: 'Copy the transaction code from your SMS (e.g. QGH7X12345)' },
+              ].map(step => (
+                <View key={step.n} style={styles.paymentStep}>
+                  <View style={styles.stepNum}><Text style={styles.stepNumText}>{step.n}</Text></View>
+                  <View style={styles.stepInfo}>
+                    <Text style={styles.stepTitle}>{step.title}</Text>
+                    <Text style={styles.stepDesc}>{step.desc}</Text>
                   </View>
                 </View>
-              </View>
-
-              <View style={styles.paymentStep}>
-                <View style={styles.stepNum}><Text style={styles.stepNumText}>3</Text></View>
-                <View style={styles.stepInfo}>
-                  <Text style={styles.stepTitle}>Amount to send:</Text>
-                  <Text style={styles.paymentAmountBig}>{selectedPackage.ksh}</Text>
-                </View>
-              </View>
-
-              <View style={styles.paymentStep}>
-                <View style={styles.stepNum}><Text style={styles.stepNumText}>4</Text></View>
-                <View style={styles.stepInfo}>
-                  <Text style={styles.stepTitle}>Enter M-PESA code below</Text>
-                  <Text style={styles.stepDesc}>After paying copy the transaction code from your M-PESA SMS (e.g. QGH7X12345) and paste it below</Text>
-                </View>
-              </View>
+              ))}
             </View>
 
+            <View style={styles.mpesaNumberBox}>
+              <Text style={styles.mpesaNumberLabel}>Send M-PESA to:</Text>
+              <Text style={styles.mpesaNumber}>{MPESA_NUMBER}</Text>
+              <Text style={styles.mpesaName}>Jeff (Pivvo)</Text>
+            </View>
+
+            <Text style={styles.inputLabel}>Your M-PESA Transaction Code:</Text>
             <TextInput
               style={styles.mpesaCodeInput}
-              placeholder="M-PESA code (e.g. QGH7X12345)"
-              placeholderTextColor="#999"
+              placeholder="e.g. QGH7X12345"
+              placeholderTextColor="#bbb"
               value={mpesaCode}
               onChangeText={text => setMpesaCode(text.toUpperCase())}
               autoCapitalize="characters"
@@ -442,7 +556,7 @@ export default function Coins() {
             <View style={styles.importantNote}>
               <Text style={styles.importantNoteTitle}>⚠️ Important</Text>
               <Text style={styles.importantNoteText}>
-                Coins are added ONLY after we verify your M-PESA payment. This usually takes 1-2 hours.{'\n\n'}
+                Coins are added ONLY after we verify your M-PESA payment (1-2 hours).{'\n\n'}
                 For instant verification send your M-PESA screenshot to:{'\n'}
                 <Text style={{ fontWeight: '700', color: '#25D366' }}>WhatsApp: +{WHATSAPP_NUMBER}</Text>
               </Text>
@@ -457,6 +571,19 @@ export default function Coins() {
 
   return (
     <View style={styles.container}>
+
+      {/* Custom Modal */}
+      <AppModal
+        visible={modal.visible}
+        icon={modal.icon}
+        title={modal.title}
+        message={modal.message}
+        confirmText={modal.confirmText}
+        cancelText={modal.cancelText}
+        confirmColor={modal.confirmColor}
+        onConfirm={modal.onConfirm}
+        onCancel={modal.onCancel}
+      />
 
       {/* Header */}
       <View style={styles.header}>
@@ -504,9 +631,8 @@ export default function Coins() {
           <View style={styles.tabContent}>
             <Text style={styles.sectionTitle}>Choose a Package</Text>
             <Text style={styles.sectionSubtitle}>
-              Pay via M-PESA to {MPESA_NUMBER} · Coins added after verification
+              Pay via M-PESA · Coins added after verification
             </Text>
-
             {COIN_PACKAGES.map(pkg => (
               <TouchableOpacity key={pkg.id}
                 style={[styles.packageCard, pkg.popular && styles.popularCard]}
@@ -536,17 +662,15 @@ export default function Coins() {
                 </View>
               </TouchableOpacity>
             ))}
-
             <View style={styles.paymentInfoCard}>
               <Text style={styles.paymentInfoTitle}>📱 How Payments Work</Text>
               <Text style={styles.paymentInfoText}>
-                {'1. Choose a package and tap Buy\n'}
-                {'2. Send the amount via M-PESA to '}
-                <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>
-                {'\n3. Enter your M-PESA transaction code\n'}
-                {'4. Coins added within 1-2 hours after verification\n\n'}
-                {'💬 For instant help WhatsApp: +'}
-                <Text style={{ fontWeight: '700', color: '#25D366' }}>{WHATSAPP_NUMBER}</Text>
+                1. Choose a package and tap Buy{'\n'}
+                2. Send the amount via M-PESA to <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>{'\n'}
+                3. Enter your M-PESA transaction code{'\n'}
+                4. Coins added within 1-2 hours{'\n\n'}
+                💬 WhatsApp for instant help:{'\n'}
+                <Text style={{ fontWeight: '700', color: '#25D366' }}>+{WHATSAPP_NUMBER}</Text>
               </Text>
             </View>
           </View>
@@ -610,15 +734,10 @@ export default function Coins() {
                 </TouchableOpacity>
               );
             })}
-
             <View style={styles.earnInfoCard}>
               <Text style={styles.earnInfoTitle}>💡 How Earning Works</Text>
               <Text style={styles.earnInfoText}>
-                {'• Daily Login: Claim every day you open Pivvo\n'}
-                {'• Complete Profile: Fill in your full dating profile\n'}
-                {'• First Match: Get your first dating match\n'}
-                {'• Weekly Active: Log in 5 days in a row\n\n'}
-                {'All tasks are verified automatically before coins are awarded!'}
+                All tasks are verified automatically before coins are awarded. You cannot claim rewards without completing the actual task!
               </Text>
             </View>
           </View>
@@ -673,7 +792,6 @@ const styles = StyleSheet.create({
   packageKsh: { fontSize: 16, color: '#333', fontWeight: '600' },
   buyBtn: { borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 },
   buyBtnText: { fontSize: 13, fontWeight: '700' },
-
   paymentInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
   paymentInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
   paymentInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
@@ -690,11 +808,12 @@ const styles = StyleSheet.create({
   stepInfo: { flex: 1 },
   stepTitle: { fontSize: 14, fontWeight: '700', color: '#333', marginBottom: 4 },
   stepDesc: { fontSize: 13, color: '#888', lineHeight: 20 },
-  mpesaNumberBox: { backgroundColor: '#FFF0F0', borderRadius: 12, padding: 12, marginTop: 6, borderWidth: 1, borderColor: '#FFD0D0' },
-  mpesaNumber: { fontSize: 24, fontWeight: 'bold', color: '#FF4458', textAlign: 'center' },
-  mpesaName: { fontSize: 13, color: '#888', textAlign: 'center', marginTop: 2 },
-  paymentAmountBig: { fontSize: 28, fontWeight: 'bold', color: '#00cc44', marginTop: 4 },
-  mpesaCodeInput: { borderWidth: 2, borderColor: '#FF4458', borderRadius: 12, padding: 14, fontSize: 18, color: '#333', textAlign: 'center', marginBottom: 16, backgroundColor: '#FFF8F8', letterSpacing: 2 },
+  mpesaNumberBox: { backgroundColor: '#FFF0F0', borderRadius: 12, padding: 16, marginBottom: 20, borderWidth: 1, borderColor: '#FFD0D0', alignItems: 'center' },
+  mpesaNumberLabel: { fontSize: 13, color: '#888', marginBottom: 4 },
+  mpesaNumber: { fontSize: 28, fontWeight: 'bold', color: '#FF4458' },
+  mpesaName: { fontSize: 13, color: '#888', marginTop: 2 },
+  inputLabel: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 8 },
+  mpesaCodeInput: { borderWidth: 2, borderColor: '#FF4458', borderRadius: 12, padding: 14, fontSize: 20, color: '#333', textAlign: 'center', marginBottom: 16, backgroundColor: '#FFF8F8', letterSpacing: 3, fontWeight: '700' },
   confirmBtn: { backgroundColor: '#FF4458', borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   confirmBtnText: { color: '#fff', fontSize: 18, fontWeight: '700' },
   importantNote: { backgroundColor: '#FFF8F0', borderRadius: 12, padding: 16, borderWidth: 1, borderColor: '#FFD0A0' },
@@ -724,6 +843,6 @@ const styles = StyleSheet.create({
   earnCoinsText: { fontSize: 20, fontWeight: 'bold', color: '#FF4458' },
   earnCoinsLabel: { fontSize: 16 },
   earnInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 16, borderWidth: 1, borderColor: '#FFE0E0' },
-  earnInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
-  earnInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
+  earnInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 8 },
+  earnInfoText: { fontSize: 14, color: '#555', lineHeight: 22 },
 });

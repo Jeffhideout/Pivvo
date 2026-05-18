@@ -30,6 +30,12 @@
     },
     "android": {
       "package": "com.pivvo.app"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/c7048ea1-fce6-45af-89b9-36173d2550be"
     }
   },
   "web": {
