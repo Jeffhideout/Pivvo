@@ -211,18 +211,6 @@ export default function Messages() {
 
   // ── Filtered conversations by tab & search ─────────────────────────────────
 
-  const filteredConvos = conversations.filter(c => {
-  const matchesTab = activeTab === 'dating' 
-    ? c.type === 'dating' 
-    : c.type === 'social' || c.type === undefined || !c.type;
-    if (!searchQuery.trim()) return matchesTab;
-    const otherName = getOtherName(c).toLowerCase();
-    return matchesTab && otherName.includes(searchQuery.toLowerCase());
-  });
-
-  const onlineConvos = filteredConvos.filter((c: any) => c.otherOnline);
-
-  // ── Helpers ────────────────────────────────────────────────────────────────
 
   const getOtherName = (convo: any) => {
     if (!user) return 'Unknown';
@@ -236,6 +224,20 @@ export default function Messages() {
   };
 
   const getUnread = (convo: any) => convo.unreadCount?.[user?.uid || ''] || 0;
+  const filteredConvos = conversations.filter(c => {
+  const matchesTab = activeTab === 'dating' 
+    ? c.type === 'dating' 
+    : c.type === 'social' || c.type === undefined || !c.type;
+    if (!searchQuery.trim()) return matchesTab;
+    const otherName = getOtherName(c).toLowerCase();
+    return matchesTab && otherName.includes(searchQuery.toLowerCase());
+  });
+
+  const onlineConvos = filteredConvos.filter((c: any) => c.otherOnline);
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+
 
   const formatTime = (timestamp: any) => {
     if (!timestamp) return '';
