@@ -306,27 +306,26 @@ export default function Social() {
   if (!user) return;
   try {
     const snap = await getDocs(
-      query(
-        collection(firestore, 'notifications'),
-        where('recipientId', '==', user.uid),
-        limit(10)
-      )
+      collection(firestore, 'notifications')
     );
-    for (const d of snap.docs) {
-      await updateDoc(d.ref, { read: true });
+    const myNotifs = snap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter((n: any) => n.recipientId === user.uid)
+      .slice(0, 5);
+
+    for (const n of myNotifs) {
+      await updateDoc(doc(firestore, 'notifications', n.id), { read: true });
     }
     setNotifCount(0);
-    const notifs = snap.docs.map(d => d.data());
-    if (notifs.length === 0) {
-      Alert.alert('🔔 Notifications', 'No new notifications!');
-    } else {
-      Alert.alert(
-        '🔔 Notifications',
-        notifs.slice(0, 5).map((n: any) => `• ${n.message}`).join('\n\n')
-      );
-    }
+
+    Alert.alert(
+      '🔔 Notifications',
+      myNotifs.length === 0
+        ? 'No notifications yet!'
+        : myNotifs.map((n: any) => `• ${n.message}`).join('\n\n')
+    );
   } catch (e) {
-    console.error(e);
+    console.error('notifications error:', e);
     Alert.alert('🔔 Notifications', 'No notifications yet!');
   }
 };

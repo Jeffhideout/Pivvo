@@ -1,4 +1,16 @@
 import { useRouter } from 'expo-router';
+import {
+  addDoc,
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where
+} from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,19 +25,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {
-  addDoc,
-  collection,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
 
@@ -213,7 +212,9 @@ export default function Messages() {
   // ── Filtered conversations by tab & search ─────────────────────────────────
 
   const filteredConvos = conversations.filter(c => {
-    const matchesTab = c.type === activeTab;
+  const matchesTab = activeTab === 'dating' 
+    ? c.type === 'dating' 
+    : c.type === 'social' || c.type === undefined || !c.type;
     if (!searchQuery.trim()) return matchesTab;
     const otherName = getOtherName(c).toLowerCase();
     return matchesTab && otherName.includes(searchQuery.toLowerCase());
