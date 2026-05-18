@@ -20,6 +20,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -53,6 +54,11 @@ export default function Messages() {
   const [unreadDating, setUnreadDating] = useState(0);
   const [unreadSocial, setUnreadSocial] = useState(0);
 
+  // New chat modal
+  const [showNewChatModal, setShowNewChatModal] = useState(false);
+  const [newChatUsername, setNewChatUsername] = useState('');
+  const [newChatLoading, setNewChatLoading] = useState(false);
+
   // ── Load Conversations ─────────────────────────────────────────────────────
 
   useEffect(() => {
@@ -68,7 +74,6 @@ export default function Messages() {
       const convos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setConversations(convos);
 
-      // Count unread by type
       let dating = 0;
       let social = 0;
       convos.forEach((c: any) => {
@@ -100,7 +105,6 @@ export default function Messages() {
       const msgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setMessages(msgs);
 
-      // Mark messages as read
       const unreadMsgs = snap.docs.filter(
         d => d.data().senderId !== user.uid && !d.data().read
       );
@@ -108,20 +112,18 @@ export default function Messages() {
         await updateDoc(msgDoc.ref, { read: true });
       }
 
-      // Reset unread count for this conversation
       const convoRef = doc(firestore, 'conversations', activeChat.id);
       await updateDoc(convoRef, {
         [`unreadCount.${user.uid}`]: 0,
       });
 
-      // Scroll to bottom
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
     });
 
     return unsub;
   }, [activeChat?.id]);
 
-  // ── Send Text Message ──────────────────────────────────────────────────────
+  // ── Send Message ───────────────────────────────────────────────────────────
 
   const sendMessage = async (type = 'text', content?: string) => {
     const text = content || message;
@@ -133,7 +135,6 @@ export default function Messages() {
     try {
       const otherUserId = activeChat.participants.find((p: string) => p !== user.uid);
 
-      // Add message to Firebase
       await addDoc(collection(firestore, 'messages'), {
         conversationId: activeChat.id,
         senderId: user.uid,
@@ -144,7 +145,6 @@ export default function Messages() {
         read: false,
       });
 
-      // Update conversation last message + unread count for recipient
       await updateDoc(doc(firestore, 'conversations', activeChat.id), {
         lastMessage: type === 'vibe' ? `Sent a vibe: ${text}` : text,
         lastMessageTime: serverTimestamp(),
@@ -152,7 +152,6 @@ export default function Messages() {
         [`unreadCount.${otherUserId}`]: (activeChat.unreadCount?.[otherUserId] || 0) + 1,
       });
 
-      // Send notification
       await addDoc(collection(firestore, 'notifications'), {
         recipientId: otherUserId,
         senderId: user.uid,
@@ -212,7 +211,68 @@ export default function Messages() {
     }
   };
 
-  // ── Filtered conversations by tab & search ─────────────────────────────────
+  // ── Start New Chat ─────────────────────────────────────────────────────────
+
+  const handleStartNewChat = async () => {
+    if (!user || !newChatUsername.trim()) return;
+    setNewChatLoading(true);
+    try {
+      // Search by displayNameLower
+      const snap = await getDocs(
+        query(
+          collection(firestore, 'users'),
+          where('displayNameLower', '==', newChatUsername.toLowerCase().trim())
+        )
+      );
+
+      if (snap.empty) {
+        Alert.alert('User Not Found', `No user found with username "${newChatUsername}".\n\nMake sure you enter the exact display name.`);
+        setNewChatLoading(false);
+        return;
+      }
+
+      const targetUser = snap.docs[0];
+      const targetId = targetUser.id;
+      const targetName = targetUser.data().displayName || newChatUsername;
+
+      if (targetId === user.uid) {
+        Alert.alert('Hey!', "You can't message yourself 😄");
+        setNewChatLoading(false);
+        return;
+      }
+
+      const convoId = [user.uid, targetId].sort().join('_');
+      const convoRef = doc(firestore, 'conversations', convoId);
+      const convoSnap = await getDoc(convoRef);
+
+      if (!convoSnap.exists()) {
+        await setDoc(convoRef, {
+          participants: [user.uid, targetId],
+          participantNames: {
+            [user.uid]: user.displayName || 'You',
+            [targetId]: targetName,
+          },
+          type: 'social',
+          lastMessage: 'Say hello! 👋',
+          lastMessageTime: serverTimestamp(),
+          unreadCount: { [user.uid]: 0, [targetId]: 1 },
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      const freshSnap = await getDoc(convoRef);
+      setActiveChat({ id: convoId, ...freshSnap.data() });
+      setShowNewChatModal(false);
+      setNewChatUsername('');
+    } catch (e) {
+      console.error('handleStartNewChat:', e);
+      Alert.alert('Error', 'Could not start chat. Please try again.');
+    } finally {
+      setNewChatLoading(false);
+    }
+  };
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
 
   const getOtherName = (convo: any) => {
     if (!user) return 'Unknown';
@@ -226,20 +286,17 @@ export default function Messages() {
   };
 
   const getUnread = (convo: any) => convo.unreadCount?.[user?.uid || ''] || 0;
+
   const filteredConvos = conversations.filter(c => {
-  const matchesTab = activeTab === 'dating' 
-    ? c.type === 'dating' 
-    : c.type === 'social' || c.type === undefined || !c.type;
+    const matchesTab = activeTab === 'dating'
+      ? c.type === 'dating'
+      : c.type === 'social' || c.type === undefined || !c.type;
     if (!searchQuery.trim()) return matchesTab;
     const otherName = getOtherName(c).toLowerCase();
     return matchesTab && otherName.includes(searchQuery.toLowerCase());
   });
 
   const onlineConvos = filteredConvos.filter((c: any) => c.otherOnline);
-
-  // ── Helpers ────────────────────────────────────────────────────────────────
-
-
 
   const formatTime = (timestamp: any) => {
     if (!timestamp) return '';
@@ -255,13 +312,11 @@ export default function Messages() {
   // ── Chat View ──────────────────────────────────────────────────────────────
 
   if (activeChat) {
-    
     return (
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
 
-        {/* Chat Header */}
         <View style={styles.chatHeader}>
           <TouchableOpacity onPress={() => setActiveChat(null)}>
             <Text style={styles.backText}>←</Text>
@@ -289,7 +344,6 @@ export default function Messages() {
           </View>
         </View>
 
-        {/* Messages */}
         <ScrollView
           ref={scrollRef}
           style={styles.chatMessages}
@@ -304,20 +358,14 @@ export default function Messages() {
 
           {messages.map(msg => {
             const isMe = msg.senderId === user?.uid;
-            
             return (
               <View key={msg.id}>
                 <View style={[
                   styles.messageBubble,
                   isMe ? styles.myMessage : styles.theirMessage,
                 ]}>
-                  {/* Photo/Video message */}
                   {msg.type === 'media' && msg.mediaUrl ? (
-                    <Image
-                      source={{ uri: msg.mediaUrl }}
-                      style={styles.messageImage}
-                      resizeMode="cover"
-                    />
+                    <Image source={{ uri: msg.mediaUrl }} style={styles.messageImage} resizeMode="cover" />
                   ) : msg.type === 'vibe' ? (
                     <Text style={styles.vibeMessageText}>{msg.text}</Text>
                   ) : (
@@ -349,14 +397,11 @@ export default function Messages() {
           {photoUploading && (
             <View style={[styles.messageBubble, styles.myMessage]}>
               <ActivityIndicator color="#fff" size="small" />
-              <Text style={[styles.messageText, styles.myMessageText]}>
-                Uploading photo...
-              </Text>
+              <Text style={[styles.messageText, styles.myMessageText]}>Uploading photo...</Text>
             </View>
           )}
         </ScrollView>
 
-        {/* Vibe Check Panel */}
         {showVibeCheck && (
           <View style={styles.vibeCheckPanel}>
             <Text style={styles.vibeCheckTitle}>✨ Send a Vibe</Text>
@@ -371,7 +416,6 @@ export default function Messages() {
           </View>
         )}
 
-        {/* Input Row */}
         <View style={styles.inputRow}>
           <TouchableOpacity style={styles.vibeBtn}
             onPress={() => setShowVibeCheck(!showVibeCheck)}>
@@ -409,46 +453,41 @@ export default function Messages() {
 
   // ── Conversations List ─────────────────────────────────────────────────────
 
-  const handleStartNewChat = async (username: string) => {
-  if (!user) return;
-  try {
-    const snap = await getDocs(
-      query(collection(firestore, 'users'), where('displayNameLower', '==', username.toLowerCase()))
-    );
-    if (snap.empty) {
-      window.alert('User not found! Make sure you enter the correct username.');
-      return;
-    }
-    const targetUser = snap.docs[0];
-    const targetId = targetUser.id;
-    const targetName = targetUser.data().displayName || username;
-    const convoId = [user.uid, targetId].sort().join('_');
-    const convoRef = doc(firestore, 'conversations', convoId);
-    const convoSnap = await getDoc(convoRef);
-    if (!convoSnap.exists()) {
-      await setDoc(convoRef, {
-        participants: [user.uid, targetId],
-        participantNames: {
-          [user.uid]: user.displayName || 'You',
-          [targetId]: targetName,
-        },
-        type: 'social',
-        lastMessage: 'Say hello! 👋',
-        lastMessageTime: serverTimestamp(),
-        unreadCount: { [user.uid]: 0, [targetId]: 1 },
-        createdAt: serverTimestamp(),
-      });
-    }
-    const fullConvo = (await getDoc(convoRef)).data();
-    setActiveChat({ id: convoId, ...fullConvo });
-  } catch (e) {
-    console.error('handleStartNewChat:', e);
-    window.alert('Could not start chat. Please try again.');
-  }
-};
-
-return (
+  return (
     <View style={styles.container}>
+
+      {/* New Chat Modal */}
+      <Modal visible={showNewChatModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>💬 New Message</Text>
+            <Text style={styles.modalSubtitle}>Enter the display name of the person you want to message</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Display name (e.g. John Doe)"
+              placeholderTextColor="#999"
+              value={newChatUsername}
+              onChangeText={setNewChatUsername}
+              autoCapitalize="words"
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => { setShowNewChatModal(false); setNewChatUsername(''); }}>
+                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalConfirmBtn, newChatLoading && { opacity: 0.7 }]}
+                onPress={handleStartNewChat}
+                disabled={newChatLoading}>
+                {newChatLoading
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={styles.modalConfirmBtnText}>Start Chat</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Header */}
       <View style={styles.header}>
@@ -456,13 +495,7 @@ return (
           <Text style={styles.backText}>← Home</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>💬 Messages</Text>
-        <TouchableOpacity
-          onPress={() => {
-  const username = window.prompt('Enter username to message:');
-  if (!username) return;
-  // Search for user and create conversation
-  handleStartNewChat(username.trim());
-}}>
+        <TouchableOpacity onPress={() => setShowNewChatModal(true)}>
           <Text style={styles.newMsgBtn}>✏️</Text>
         </TouchableOpacity>
       </View>
@@ -472,8 +505,7 @@ return (
         <TouchableOpacity
           style={[styles.modeTab, activeTab === 'dating' && styles.modeTabActive]}
           onPress={() => setActiveTab('dating')}>
-          <Text style={[styles.modeTabText,
-            activeTab === 'dating' && styles.modeTabTextActive]}>
+          <Text style={[styles.modeTabText, activeTab === 'dating' && styles.modeTabTextActive]}>
             💘 Dating
           </Text>
           {unreadDating > 0 && (
@@ -485,8 +517,7 @@ return (
         <TouchableOpacity
           style={[styles.modeTab, activeTab === 'social' && styles.modeTabActive]}
           onPress={() => setActiveTab('social')}>
-          <Text style={[styles.modeTabText,
-            activeTab === 'social' && styles.modeTabTextActive]}>
+          <Text style={[styles.modeTabText, activeTab === 'social' && styles.modeTabTextActive]}>
             👥 Social
           </Text>
           {unreadSocial > 0 && (
@@ -513,12 +544,10 @@ return (
       ) : (
         <ScrollView showsVerticalScrollIndicator={false}>
 
-          {/* Online Now */}
           {onlineConvos.length > 0 && (
             <>
               <Text style={styles.sectionTitle}>🟢 Online Now</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}
-                style={styles.onlineRow}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.onlineRow}>
                 {onlineConvos.map(convo => (
                   <TouchableOpacity key={convo.id} style={styles.onlineItem}
                     onPress={() => setActiveChat(convo)}>
@@ -535,25 +564,28 @@ return (
             </>
           )}
 
-          {/* All Conversations */}
           <Text style={styles.sectionTitle}>💬 All Messages</Text>
 
           {filteredConvos.length === 0 ? (
             <View style={styles.emptyState}>
-              <Text style={styles.emptyIcon}>
-                {activeTab === 'dating' ? '💘' : '👥'}
-              </Text>
+              <Text style={styles.emptyIcon}>{activeTab === 'dating' ? '💘' : '👥'}</Text>
               <Text style={styles.emptyTitle}>No messages yet!</Text>
               <Text style={styles.emptySubtitle}>
                 {activeTab === 'dating'
                   ? 'Match with someone to start chatting!'
-                  : 'Orbit someone and send them a message!'}
+                  : 'Tap ✏️ above to start a new conversation!'}
               </Text>
+              {activeTab === 'social' && (
+                <TouchableOpacity
+                  style={styles.newChatBtn}
+                  onPress={() => setShowNewChatModal(true)}>
+                  <Text style={styles.newChatBtnText}>✏️ Start New Chat</Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : (
             filteredConvos.map(convo => {
               const unread = getUnread(convo);
-              
               return (
                 <TouchableOpacity key={convo.id} style={styles.matchCard}
                   onPress={() => setActiveChat(convo)}>
@@ -595,6 +627,18 @@ return (
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFF0F0' },
+
+  // Modal
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  modalBox: { backgroundColor: '#fff', borderRadius: 20, padding: 24, width: '100%' },
+  modalTitle: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 8 },
+  modalSubtitle: { fontSize: 14, color: '#888', marginBottom: 16, lineHeight: 22 },
+  modalInput: { borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 12, padding: 14, fontSize: 16, color: '#333', backgroundColor: '#FFF8F8', marginBottom: 16 },
+  modalButtons: { flexDirection: 'row', gap: 12 },
+  modalCancelBtn: { flex: 1, height: 48, borderRadius: 12, borderWidth: 1, borderColor: '#ddd', alignItems: 'center', justifyContent: 'center' },
+  modalCancelBtnText: { fontSize: 15, color: '#666', fontWeight: '600' },
+  modalConfirmBtn: { flex: 1, height: 48, borderRadius: 12, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center' },
+  modalConfirmBtnText: { fontSize: 15, color: '#fff', fontWeight: '700' },
 
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingTop: 50, paddingBottom: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#FFE0E0' },
   backText: { fontSize: 16, color: '#FF4458', fontWeight: '600' },
@@ -638,7 +682,9 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 64, marginBottom: 16 },
   emptyTitle: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 8 },
-  emptySubtitle: { fontSize: 15, color: '#888', textAlign: 'center' },
+  emptySubtitle: { fontSize: 15, color: '#888', textAlign: 'center', marginBottom: 20 },
+  newChatBtn: { backgroundColor: '#FF4458', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 24 },
+  newChatBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
 
   // Chat view
   chatHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 50, paddingBottom: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#FFE0E0', gap: 12 },

@@ -153,6 +153,8 @@ export default function Social() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<{ users: any[]; posts: any[] }>({ users: [], posts: [] });
   const [searching, setSearching] = useState(false);
+const [showNewChat, setShowNewChat] = useState(false);
+const [newChatUsername, setNewChatUsername] = useState('');
   const [trendingTags, setTrendingTags] = useState<{ tag: string; count: number }[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
 
