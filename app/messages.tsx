@@ -3,11 +3,14 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where
 } from 'firebase/firestore';
@@ -211,7 +214,6 @@ export default function Messages() {
 
   // ── Filtered conversations by tab & search ─────────────────────────────────
 
-
   const getOtherName = (convo: any) => {
     if (!user) return 'Unknown';
     const otherId = convo.participants?.find((p: string) => p !== user.uid);
@@ -253,6 +255,7 @@ export default function Messages() {
   // ── Chat View ──────────────────────────────────────────────────────────────
 
   if (activeChat) {
+    
     return (
       <KeyboardAvoidingView
         style={styles.container}
@@ -301,6 +304,7 @@ export default function Messages() {
 
           {messages.map(msg => {
             const isMe = msg.senderId === user?.uid;
+            
             return (
               <View key={msg.id}>
                 <View style={[
@@ -405,7 +409,45 @@ export default function Messages() {
 
   // ── Conversations List ─────────────────────────────────────────────────────
 
-  return (
+  const handleStartNewChat = async (username: string) => {
+  if (!user) return;
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'users'), where('displayNameLower', '==', username.toLowerCase()))
+    );
+    if (snap.empty) {
+      window.alert('User not found! Make sure you enter the correct username.');
+      return;
+    }
+    const targetUser = snap.docs[0];
+    const targetId = targetUser.id;
+    const targetName = targetUser.data().displayName || username;
+    const convoId = [user.uid, targetId].sort().join('_');
+    const convoRef = doc(firestore, 'conversations', convoId);
+    const convoSnap = await getDoc(convoRef);
+    if (!convoSnap.exists()) {
+      await setDoc(convoRef, {
+        participants: [user.uid, targetId],
+        participantNames: {
+          [user.uid]: user.displayName || 'You',
+          [targetId]: targetName,
+        },
+        type: 'social',
+        lastMessage: 'Say hello! 👋',
+        lastMessageTime: serverTimestamp(),
+        unreadCount: { [user.uid]: 0, [targetId]: 1 },
+        createdAt: serverTimestamp(),
+      });
+    }
+    const fullConvo = (await getDoc(convoRef)).data();
+    setActiveChat({ id: convoId, ...fullConvo });
+  } catch (e) {
+    console.error('handleStartNewChat:', e);
+    window.alert('Could not start chat. Please try again.');
+  }
+};
+
+return (
     <View style={styles.container}>
 
       {/* Header */}
@@ -415,7 +457,12 @@ export default function Messages() {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>💬 Messages</Text>
         <TouchableOpacity
-          onPress={() => Alert.alert('New Message', 'Find someone to message from Dating or Social!')}>
+          onPress={() => {
+  const username = window.prompt('Enter username to message:');
+  if (!username) return;
+  // Search for user and create conversation
+  handleStartNewChat(username.trim());
+}}>
           <Text style={styles.newMsgBtn}>✏️</Text>
         </TouchableOpacity>
       </View>
@@ -506,6 +553,7 @@ export default function Messages() {
           ) : (
             filteredConvos.map(convo => {
               const unread = getUnread(convo);
+              
               return (
                 <TouchableOpacity key={convo.id} style={styles.matchCard}
                   onPress={() => setActiveChat(convo)}>
