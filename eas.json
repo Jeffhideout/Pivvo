@@ -17,5 +17,8 @@
   },
   "submit": {
     "production": {}
+  },
+  "update": {
+    "channel": "production"
   }
 }
