@@ -303,34 +303,33 @@ export default function Social() {
   };
 
   const handleOpenNotifications = async () => {
-    if (!user) return;
-    try {
-      const snap = await getDocs(
-        query(
-          collection(firestore, 'notifications'),
-          where('recipientId', '==', user.uid),
-          orderBy('timestamp', 'desc'),
-          limit(10)
-        )
-      );
-      // Mark all as read
-      for (const d of snap.docs) {
-        await updateDoc(d.ref, { read: true });
-      }
-      setNotifCount(0);
-      const notifs = snap.docs.map(d => d.data());
-      if (notifs.length === 0) {
-        Alert.alert('🔔 Notifications', 'No new notifications!');
-      } else {
-        Alert.alert(
-          '🔔 Notifications',
-          notifs.slice(0, 5).map((n: any) => `• ${n.message}`).join('\n\n')
-        );
-      }
-    } catch (e) {
-      Alert.alert('🔔 Notifications', 'Could not load notifications.');
+  if (!user) return;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(firestore, 'notifications'),
+        where('recipientId', '==', user.uid),
+        limit(10)
+      )
+    );
+    for (const d of snap.docs) {
+      await updateDoc(d.ref, { read: true });
     }
-  };
+    setNotifCount(0);
+    const notifs = snap.docs.map(d => d.data());
+    if (notifs.length === 0) {
+      Alert.alert('🔔 Notifications', 'No new notifications!');
+    } else {
+      Alert.alert(
+        '🔔 Notifications',
+        notifs.slice(0, 5).map((n: any) => `• ${n.message}`).join('\n\n')
+      );
+    }
+  } catch (e) {
+    console.error(e);
+    Alert.alert('🔔 Notifications', 'No notifications yet!');
+  }
+};
 
   // ── Orbit / Follow ─────────────────────────────────────────────────────────
 
@@ -358,6 +357,24 @@ export default function Social() {
         setOrbitMap(prev => ({ ...prev, [targetUserId]: true }));
         setFeed(prev => prev.map(p => p.userId === targetUserId ? { ...p, orbiting: true } : p));
         await sendNotification(targetUserId, 'orbit', `${user.displayName || 'Someone'} started orbiting you! 🌍`);
+        // Create conversation so they can message each other
+const convoId = [user.uid, targetUserId].sort().join('_');
+const convoRef = doc(firestore, 'conversations', convoId);
+const convoSnap = await getDoc(convoRef);
+if (!convoSnap.exists()) {
+  await setDoc(convoRef, {
+    participants: [user.uid, targetUserId],
+    participantNames: {
+      [user.uid]: user.displayName || 'You',
+      [targetUserId]: targetName,
+    },
+    type: 'social',
+    lastMessage: `${user.displayName || 'Someone'} started orbiting you! Say hello 👋`,
+    lastMessageTime: serverTimestamp(),
+    unreadCount: { [user.uid]: 0, [targetUserId]: 1 },
+    createdAt: serverTimestamp(),
+  });
+}
         Alert.alert('🌍 Orbiting!', `You are now orbiting ${targetName}!`);
       }
     } catch (e) {
