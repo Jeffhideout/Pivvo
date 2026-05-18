@@ -20,14 +20,13 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  View
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
@@ -457,8 +456,8 @@ export default function Messages() {
     <View style={styles.container}>
 
       {/* New Chat Modal */}
-      <Modal visible={showNewChatModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
+{showNewChatModal && (
+  <View style={[styles.modalOverlay, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }]}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>💬 New Message</Text>
             <Text style={styles.modalSubtitle}>Enter the display name of the person you want to message</Text>
@@ -487,7 +486,7 @@ export default function Messages() {
             </View>
           </View>
         </View>
-      </Modal>
+)}
 
       {/* Header */}
       <View style={styles.header}>
