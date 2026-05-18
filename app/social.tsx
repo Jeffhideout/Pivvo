@@ -311,12 +311,10 @@ export default function Social() {
     const myNotifs = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
       .filter((n: any) => n.recipientId === user.uid)
+.sort((a: any, b: any) => b.timestamp?.seconds - a.timestamp?.seconds)
       .slice(0, 5);
 
-    for (const n of myNotifs) {
-      await updateDoc(doc(firestore, 'notifications', n.id), { read: true });
-    }
-    setNotifCount(0);
+    
 
     const message = myNotifs.length === 0
       ? 'No notifications yet!'
