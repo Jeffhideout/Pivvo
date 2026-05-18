@@ -16,36 +16,43 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.pivvo.app"
     },
-    "android": {
-      "adaptiveIcon": {
-        "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#FF4458"
-      },
-      "package": "com.pivvo.app",
-      "versionCode": 1
+    "adaptiveIcon": {
+      "foregroundImage": "./assets/images/android-icon-foreground.png",
+      "backgroundImage": "./assets/images/android-icon-background.png",
+      "monochromeImage": "./assets/images/android-icon-monochrome.png"
     },
-    "web": {
-      "bundler": "metro",
-      "output": "static",
-      "favicon": "./assets/images/favicon.png"
-    },
-    "plugins": [
-      "expo-router"
-    ],
-    "experiments": {
-      "typedRoutes": true
-    },
+    "package": "com.pivvo.app",
+    "versionCode": 1,
     "extra": {
-      "router": {},
       "eas": {
         "projectId": "c7048ea1-fce6-45af-89b9-36173d2550be"
       }
     },
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
-    "updates": {
-      "url": "https://u.expo.dev/c7048ea1-fce6-45af-89b9-36173d2550be"
+    "android": {
+      "package": "com.pivvo.app"
     }
+  },
+  "web": {
+    "bundler": "metro",
+    "output": "static",
+    "favicon": "./assets/images/favicon.png"
+  },
+  "plugins": [
+    "expo-router"
+  ],
+  "experiments": {
+    "typedRoutes": true
+  },
+  "extra": {
+    "router": {},
+    "eas": {
+      "projectId": "c7048ea1-fce6-45af-89b9-36173d2550be"
+    }
+  },
+  "runtimeVersion": {
+    "policy": "appVersion"
+  },
+  "updates": {
+    "url": "https://u.expo.dev/c7048ea1-fce6-45af-89b9-36173d2550be"
   }
 }

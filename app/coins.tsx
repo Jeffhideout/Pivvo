@@ -58,12 +58,10 @@ const COIN_FEATURES = [
 ];
 
 const EARN_TASKS = [
-  { id: 'daily_login', icon: '📅', label: 'Daily Login', coins: 5, desc: 'Every day you open Pivvo' },
-  { id: 'complete_profile', icon: '✅', label: 'Complete Profile', coins: 20, desc: 'Fill in your dating profile' },
-  { id: 'verify_photo', icon: '📸', label: 'Verify Photo', coins: 30, desc: 'Verify your identity' },
-  { id: 'invite_friend', icon: '👥', label: 'Invite Friend', coins: 25, desc: 'Per friend who joins Pivvo' },
-  { id: 'first_match', icon: '💘', label: 'First Match', coins: 10, desc: 'Celebrate your first match' },
-  { id: 'weekly_active', icon: '🗓️', label: 'Weekly Active', coins: 15, desc: 'Be active 5 days in a row' },
+  { id: 'daily_login', icon: '📅', label: 'Daily Login', coins: 5, desc: 'Open the app every day', oneTime: false },
+  { id: 'complete_profile', icon: '✅', label: 'Complete Profile', coins: 20, desc: 'Fill in your dating profile completely', oneTime: true },
+  { id: 'first_match', icon: '💘', label: 'First Match', coins: 10, desc: 'Get your first dating match', oneTime: true },
+  { id: 'weekly_active', icon: '🗓️', label: 'Weekly Active', coins: 15, desc: 'Be active 5 days in a row', oneTime: false },
 ];
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -72,43 +70,35 @@ export default function Coins() {
   const router = useRouter();
   const user = auth.currentUser;
 
+  // Core state
   const [coins, setCoins] = useState(0);
   const [activeTab, setActiveTab] = useState<'buy' | 'spend' | 'earn'>('buy');
   const [loading, setLoading] = useState(true);
   const [claimedTasks, setClaimedTasks] = useState<string[]>([]);
 
-  // Payment flow state
-  const [paymentStep, setPaymentStep] = useState(0); // 0=none, 1=instructions, 2=enter code
+  // Payment flow
+  const [paymentStep, setPaymentStep] = useState(0);
   const [selectedPackage, setSelectedPackage] = useState<any>(null);
   const [mpesaCode, setMpesaCode] = useState('');
   const [paymentLoading, setPaymentLoading] = useState(false);
 
-  // ── Load data ──────────────────────────────────────────────────────────────
+  // ── Load real coin balance from Firebase ───────────────────────────────────
 
   useEffect(() => {
     if (!user) {
       setLoading(false);
       return;
     }
-
-    const unsubCoins = onSnapshot(
+    const unsub = onSnapshot(
       doc(firestore, 'users', user.uid),
       (snap) => {
-        if (snap.exists()) {
-          setCoins(snap.data().coins || 0);
-        } else {
-          setCoins(0);
-        }
+        setCoins(snap.exists() ? snap.data().coins || 0 : 0);
         setLoading(false);
       },
-      (error) => {
-        console.error('coins listener:', error);
-        setLoading(false);
-      }
+      () => setLoading(false)
     );
-
     loadClaimedTasks();
-    return unsubCoins;
+    return unsub;
   }, [user?.uid]);
 
   const loadClaimedTasks = async () => {
@@ -123,78 +113,118 @@ export default function Coins() {
     }
   };
 
-  // ── Add / Deduct coins ─────────────────────────────────────────────────────
-
-  const addCoins = async (amount: number, reason: string) => {
-    if (!user) return;
-    await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(amount) });
-    await addDoc(collection(firestore, 'coinTransactions'), {
-      userId: user.uid, amount, reason, timestamp: serverTimestamp(),
-    });
-  };
+  // ── Deduct coins — used for spending features ──────────────────────────────
 
   const deductCoins = async (amount: number, reason: string): Promise<boolean> => {
     if (!user) return false;
     if (coins < amount) {
-      window.alert(`Not enough coins! ${reason} costs ${amount} coins. You have ${coins} coins.`);
+      window.alert(`Not enough coins!\n\n${reason} costs ${amount} coins.\nYou have ${coins} coins.\n\nBuy more coins to continue.`);
       setActiveTab('buy');
       return false;
     }
-    await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(-amount) });
-    await addDoc(collection(firestore, 'coinTransactions'), {
-      userId: user.uid, amount: -amount, reason, timestamp: serverTimestamp(),
-    });
-    return true;
+    try {
+      await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(-amount) });
+      await addDoc(collection(firestore, 'coinTransactions'), {
+        userId: user.uid,
+        amount: -amount,
+        reason,
+        timestamp: serverTimestamp(),
+      });
+      return true;
+    } catch (e) {
+      window.alert('Error spending coins. Please try again.');
+      return false;
+    }
   };
 
-  // ── M-PESA Payment Flow ────────────────────────────────────────────────────
+  // ── Add coins — ONLY called for earn tasks, NOT for purchases ─────────────
+
+  const addEarnedCoins = async (amount: number, reason: string) => {
+    if (!user) return;
+    await updateDoc(doc(firestore, 'users', user.uid), { coins: increment(amount) });
+    await addDoc(collection(firestore, 'coinTransactions'), {
+      userId: user.uid,
+      amount,
+      reason,
+      timestamp: serverTimestamp(),
+    });
+  };
+
+  // ── BUY: Step 1 — Show payment instructions ────────────────────────────────
 
   const handleBuy = (pkg: any) => {
     setSelectedPackage({ ...pkg, total: pkg.coins + pkg.bonus });
     setPaymentStep(1);
   };
 
+  // ── BUY: Step 2 — User submits M-PESA code (NO coins added here) ──────────
+
   const handleConfirmPayment = async () => {
     if (!mpesaCode.trim() || mpesaCode.length < 6) {
-      window.alert('Please enter a valid M-PESA transaction code (e.g. QGH7X12345)');
+      window.alert('Please enter a valid M-PESA transaction code!\n\nExample: QGH7X12345');
       return;
     }
     if (!user || !selectedPackage) return;
     setPaymentLoading(true);
     try {
+      // Save payment REQUEST only — coins are NOT added here
+      // You manually verify in Firebase and add coins yourself
       await addDoc(collection(firestore, 'paymentRequests'), {
         userId: user.uid,
         userName: user.displayName || 'User',
         userEmail: user.email || '',
         packageId: selectedPackage.id,
         packageName: selectedPackage.name,
-        coins: selectedPackage.total,
+        coinsToAdd: selectedPackage.total,
         amount: selectedPackage.ksh,
         mpesaCode: mpesaCode.trim().toUpperCase(),
-        status: 'pending',
+        status: 'pending', // You change this to 'completed' after verifying
         timestamp: serverTimestamp(),
       });
+
       setPaymentStep(0);
       setMpesaCode('');
       setSelectedPackage(null);
+
       window.alert(
-        `✅ Payment request submitted!\n\nTransaction Code: ${mpesaCode.toUpperCase()}\nCoins: ${selectedPackage.total} 🪙\n\nYour coins will be added within 1-2 hours after verification.\n\nNeed faster help? WhatsApp: +${WHATSAPP_NUMBER}`
+        `✅ Payment Request Submitted!\n\n` +
+        `Transaction Code: ${mpesaCode.toUpperCase()}\n` +
+        `Package: ${selectedPackage.name}\n` +
+        `Coins: ${selectedPackage.total} 🪙\n\n` +
+        `Your coins will be added within 1-2 hours after we verify your payment.\n\n` +
+        `For faster processing, WhatsApp us at:\n+${WHATSAPP_NUMBER}`
       );
     } catch (e) {
-      window.alert('Error submitting payment. Please try again or WhatsApp us at +' + WHATSAPP_NUMBER);
+      console.error('handleConfirmPayment:', e);
+      window.alert('Error submitting payment request. Please try again or WhatsApp us.');
     } finally {
       setPaymentLoading(false);
     }
   };
 
-  // ── Spend feature ──────────────────────────────────────────────────────────
+  // ── SPEND: Use a feature with real coin deduction ─────────────────────────
 
   const handleUseFeature = async (feature: any) => {
+    if (coins < feature.cost) {
+      window.alert(
+        `Not enough coins!\n\n` +
+        `${feature.name} costs ${feature.cost} coins.\n` +
+        `You have ${coins} coins.\n\n` +
+        `Buy more coins to unlock this feature.`
+      );
+      setActiveTab('buy');
+      return;
+    }
     const confirm = window.confirm(
-      `Use ${feature.name}?\n\nCosts ${feature.cost} coins. You have ${coins} coins.\n\n${feature.desc}\n\nClick OK to confirm.`
+      `Use ${feature.name}?\n\n` +
+      `Cost: ${feature.cost} coins\n` +
+      `Your balance: ${coins} coins\n\n` +
+      `${feature.desc}\n\n` +
+      `Click OK to confirm.`
     );
     if (!confirm) return;
-    const ok = await deductCoins(feature.cost, `Used ${feature.name}`);
+
+    const ok = await deductCoins(feature.cost, `Used: ${feature.name}`);
     if (ok) {
       await addDoc(collection(firestore, 'featureActivations'), {
         userId: user!.uid,
@@ -202,78 +232,125 @@ export default function Coins() {
         cost: feature.cost,
         timestamp: serverTimestamp(),
       });
-      window.alert(`✅ ${feature.icon} ${feature.name} activated!\n${feature.desc}`);
+      window.alert(`✅ ${feature.icon} ${feature.name} Activated!\n\n${feature.desc}`);
     }
   };
 
-  // ── Earn task ──────────────────────────────────────────────────────────────
+  // ── EARN: Claim coins only after verifying task completion ────────────────
 
   const handleEarnTask = async (task: any) => {
-  if (!user) return;
+    if (!user) return;
 
-  // Check one-time tasks already claimed
-  const oneTimeTasks = ['complete_profile', 'verify_photo', 'first_match'];
-  if (oneTimeTasks.includes(task.id) && claimedTasks.includes(task.id)) {
-    window.alert(`You already claimed "${task.label}"!`);
-    return;
-  }
-
-  // Daily login — only once per day
-  if (task.id === 'daily_login') {
-    const today = new Date().toDateString();
-    const snap = await getDocs(query(
-      collection(firestore, 'earnedCoins'),
-      where('userId', '==', user.uid),
-      where('taskId', '==', 'daily_login'),
-      where('date', '==', today)
-    ));
-    if (!snap.empty) {
-      window.alert('Daily bonus already claimed! Come back tomorrow 📅');
+    // Check one-time tasks already claimed
+    if (task.oneTime && claimedTasks.includes(task.id)) {
+      window.alert(`You already claimed "${task.label}"!\n\nThis is a one-time reward.`);
       return;
     }
-  }
 
-  // Complete profile — must actually have a dating profile
-  if (task.id === 'complete_profile') {
-    const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
-    if (!snap.exists()) {
-      window.alert('Complete your Dating Profile first!\n\nGo to Dating Profile to fill it in.');
-      return;
+    // Daily login — check if already claimed today
+    if (task.id === 'daily_login') {
+      const today = new Date().toDateString();
+      const snap = await getDocs(query(
+        collection(firestore, 'earnedCoins'),
+        where('userId', '==', user.uid),
+        where('taskId', '==', 'daily_login'),
+        where('date', '==', today)
+      ));
+      if (!snap.empty) {
+        window.alert('Daily bonus already claimed today!\n\nCome back tomorrow 📅');
+        return;
+      }
     }
-  }
 
-  // First match — must actually have a match
-  if (task.id === 'first_match') {
-    const snap = await getDocs(query(
-      collection(firestore, 'matches'),
-      where('users', 'array-contains', user.uid),
-      where('status', '==', 'matched')
-    ));
-    if (snap.empty) {
-      window.alert('You need your first match before claiming this!\n\nGo to Dating and start swiping!');
-      return;
+    // Complete profile — must actually have a dating profile saved
+    if (task.id === 'complete_profile') {
+      const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
+      if (!snap.exists()) {
+        window.alert(
+          'You need to complete your Dating Profile first!\n\n' +
+          'Go to Dating Profile, fill in all fields and save it.\n' +
+          'Then come back to claim your coins.'
+        );
+        return;
+      }
+      const data = snap.data();
+      if (!data.bio || !data.age || !data.gender || !data.interests?.length) {
+        window.alert(
+          'Your Dating Profile is not complete yet!\n\n' +
+          'Make sure you have filled in:\n' +
+          '• Bio\n• Age\n• Gender\n• At least 3 interests\n\n' +
+          'Then come back to claim your coins.'
+        );
+        return;
+      }
     }
-  }
 
-  // Confirm and claim
-  const confirm = window.confirm(`Earn ${task.coins} free coins!\n\n${task.desc}\n\nClick OK to claim!`);
-  if (!confirm) return;
+    // First match — must actually have a real match
+    if (task.id === 'first_match') {
+      const snap = await getDocs(query(
+        collection(firestore, 'matches'),
+        where('users', 'array-contains', user.uid),
+        where('status', '==', 'matched')
+      ));
+      if (snap.empty) {
+        window.alert(
+          'You need your first match before claiming this!\n\n' +
+          'Go to Dating mode and start swiping to get a match.\n' +
+          'Then come back to claim your coins.'
+        );
+        return;
+      }
+    }
 
-  try {
-    await addCoins(task.coins, `Earned: ${task.label}`);
-    await addDoc(collection(firestore, 'earnedCoins'), {
-      userId: user.uid,
-      taskId: task.id,
-      coins: task.coins,
-      date: new Date().toDateString(),
-      timestamp: serverTimestamp(),
-    });
-    setClaimedTasks(prev => [...prev, task.id]);
-    window.alert(`🎉 You earned ${task.coins} free Pivvo Coins!`);
-  } catch (e) {
-    window.alert('Error claiming coins. Please try again.');
-  }
-};
+    // Weekly active — check if active 5 days this week
+    if (task.id === 'weekly_active') {
+      const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const snap = await getDocs(query(
+        collection(firestore, 'earnedCoins'),
+        where('userId', '==', user.uid),
+        where('taskId', '==', 'daily_login')
+      ));
+      const recentLogins = snap.docs.filter(d => {
+        const date = d.data().timestamp?.toDate?.();
+        return date && date > oneWeekAgo;
+      });
+      if (recentLogins.length < 5) {
+        window.alert(
+          `You need to be active 5 days this week!\n\n` +
+          `You have been active ${recentLogins.length} day(s) this week.\n\n` +
+          `Keep claiming your daily login bonus every day!`
+        );
+        return;
+      }
+    }
+
+    // All checks passed — confirm and award coins
+    const confirm = window.confirm(
+      `Claim ${task.coins} free coins!\n\n` +
+      `Task: ${task.label}\n` +
+      `Reward: +${task.coins} 🪙\n\n` +
+      `Click OK to claim your coins!`
+    );
+    if (!confirm) return;
+
+    try {
+      await addEarnedCoins(task.coins, `Earned: ${task.label}`);
+      await addDoc(collection(firestore, 'earnedCoins'), {
+        userId: user.uid,
+        taskId: task.id,
+        coins: task.coins,
+        date: new Date().toDateString(),
+        timestamp: serverTimestamp(),
+      });
+      if (task.oneTime) {
+        setClaimedTasks(prev => [...prev, task.id]);
+      }
+      window.alert(`🎉 You earned ${task.coins} free Pivvo Coins!\n\nNew balance: ${coins + task.coins} 🪙`);
+    } catch (e) {
+      console.error('handleEarnTask:', e);
+      window.alert('Error claiming coins. Please try again.');
+    }
+  };
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
@@ -281,25 +358,26 @@ export default function Coins() {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator color="#FF4458" size="large" />
+        <Text style={{ color: '#888', marginTop: 16 }}>Loading your coins...</Text>
       </View>
     );
   }
 
-  // ── M-PESA Payment Modal ───────────────────────────────────────────────────
+  // ── Payment Screen ─────────────────────────────────────────────────────────
 
   if (paymentStep === 1 && selectedPackage) {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => { setPaymentStep(0); setSelectedPackage(null); }}>
+          <TouchableOpacity onPress={() => { setPaymentStep(0); setSelectedPackage(null); setMpesaCode(''); }}>
             <Text style={styles.backText}>← Back</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>📱 M-PESA Payment</Text>
           <View style={{ width: 60 }} />
         </View>
-        <ScrollView style={{ flex: 1 }}>
+        <ScrollView>
           <View style={styles.paymentCard}>
-            <Text style={styles.paymentTitle}>💰 {selectedPackage.name}</Text>
+            <Text style={styles.paymentTitle}>{selectedPackage.name}</Text>
             <Text style={styles.paymentCoins}>🪙 {selectedPackage.total} Coins</Text>
             <Text style={styles.paymentAmount}>{selectedPackage.ksh}</Text>
 
@@ -310,14 +388,14 @@ export default function Coins() {
                 <View style={styles.stepNum}><Text style={styles.stepNumText}>1</Text></View>
                 <View style={styles.stepInfo}>
                   <Text style={styles.stepTitle}>Open M-PESA on your phone</Text>
-                  <Text style={styles.stepDesc}>Go to M-PESA → Send Money → Enter Number</Text>
+                  <Text style={styles.stepDesc}>Go to M-PESA → Send Money</Text>
                 </View>
               </View>
 
               <View style={styles.paymentStep}>
                 <View style={styles.stepNum}><Text style={styles.stepNumText}>2</Text></View>
                 <View style={styles.stepInfo}>
-                  <Text style={styles.stepTitle}>Send to this number:</Text>
+                  <Text style={styles.stepTitle}>Send money to:</Text>
                   <View style={styles.mpesaNumberBox}>
                     <Text style={styles.mpesaNumber}>{MPESA_NUMBER}</Text>
                     <Text style={styles.mpesaName}>Jeff (Pivvo)</Text>
@@ -337,14 +415,14 @@ export default function Coins() {
                 <View style={styles.stepNum}><Text style={styles.stepNumText}>4</Text></View>
                 <View style={styles.stepInfo}>
                   <Text style={styles.stepTitle}>Enter M-PESA code below</Text>
-                  <Text style={styles.stepDesc}>After paying, enter the transaction code from your M-PESA SMS (e.g. QGH7X12345)</Text>
+                  <Text style={styles.stepDesc}>After paying copy the transaction code from your M-PESA SMS (e.g. QGH7X12345) and paste it below</Text>
                 </View>
               </View>
             </View>
 
             <TextInput
               style={styles.mpesaCodeInput}
-              placeholder="Enter M-PESA code (e.g. QGH7X12345)"
+              placeholder="M-PESA code (e.g. QGH7X12345)"
               placeholderTextColor="#999"
               value={mpesaCode}
               onChangeText={text => setMpesaCode(text.toUpperCase())}
@@ -358,20 +436,15 @@ export default function Coins() {
               disabled={paymentLoading}>
               {paymentLoading
                 ? <ActivityIndicator color="#fff" size="small" />
-                : <Text style={styles.confirmBtnText}>✅ Confirm Payment</Text>}
+                : <Text style={styles.confirmBtnText}>✅ Submit Payment Request</Text>}
             </TouchableOpacity>
 
-            <View style={styles.whatsappHelp}>
-              <Text style={styles.whatsappHelpText}>
-                Need help? WhatsApp us at{'\n'}
-                <Text style={styles.whatsappNumber}>+{WHATSAPP_NUMBER}</Text>
-              </Text>
-            </View>
-
-            <View style={styles.paymentNote}>
-              <Text style={styles.paymentNoteText}>
-                ⏱️ Coins are added within 1-2 hours after payment verification.{'\n'}
-                For instant processing send us your M-PESA screenshot on WhatsApp.
+            <View style={styles.importantNote}>
+              <Text style={styles.importantNoteTitle}>⚠️ Important</Text>
+              <Text style={styles.importantNoteText}>
+                Coins are added ONLY after we verify your M-PESA payment. This usually takes 1-2 hours.{'\n\n'}
+                For instant verification send your M-PESA screenshot to:{'\n'}
+                <Text style={{ fontWeight: '700', color: '#25D366' }}>WhatsApp: +{WHATSAPP_NUMBER}</Text>
               </Text>
             </View>
           </View>
@@ -431,7 +504,7 @@ export default function Coins() {
           <View style={styles.tabContent}>
             <Text style={styles.sectionTitle}>Choose a Package</Text>
             <Text style={styles.sectionSubtitle}>
-              Pay with M-PESA to {MPESA_NUMBER} — fast and easy! 📱
+              Pay via M-PESA to {MPESA_NUMBER} · Coins added after verification
             </Text>
 
             {COIN_PACKAGES.map(pkg => (
@@ -450,9 +523,7 @@ export default function Coins() {
                   <View>
                     <Text style={styles.packageCoins}>{pkg.coins + pkg.bonus} coins</Text>
                     <Text style={styles.packageName}>{pkg.name}</Text>
-                    {pkg.bonus > 0 && (
-                      <Text style={styles.packageBonus}>+{pkg.bonus} bonus! 🎁</Text>
-                    )}
+                    {pkg.bonus > 0 && <Text style={styles.packageBonus}>+{pkg.bonus} bonus! 🎁</Text>}
                   </View>
                 </View>
                 <View style={styles.packageRight}>
@@ -460,9 +531,7 @@ export default function Coins() {
                     {pkg.ksh}
                   </Text>
                   <View style={[styles.buyBtn, { backgroundColor: pkg.popular ? '#FF4458' : '#FFF0F0' }]}>
-                    <Text style={[styles.buyBtnText, { color: pkg.popular ? '#fff' : '#FF4458' }]}>
-                      Buy →
-                    </Text>
+                    <Text style={[styles.buyBtnText, { color: pkg.popular ? '#fff' : '#FF4458' }]}>Buy →</Text>
                   </View>
                 </View>
               </TouchableOpacity>
@@ -471,11 +540,13 @@ export default function Coins() {
             <View style={styles.paymentInfoCard}>
               <Text style={styles.paymentInfoTitle}>📱 How Payments Work</Text>
               <Text style={styles.paymentInfoText}>
-                1. Choose a package and tap Buy{'\n'}
-                2. Send the amount via M-PESA to <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>{'\n'}
-                3. Enter your M-PESA transaction code{'\n'}
-                4. Coins added within 1-2 hours{'\n\n'}
-                💬 Need instant help? WhatsApp: +{WHATSAPP_NUMBER}
+                {'1. Choose a package and tap Buy\n'}
+                {'2. Send the amount via M-PESA to '}
+                <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>
+                {'\n3. Enter your M-PESA transaction code\n'}
+                {'4. Coins added within 1-2 hours after verification\n\n'}
+                {'💬 For instant help WhatsApp: +'}
+                <Text style={{ fontWeight: '700', color: '#25D366' }}>{WHATSAPP_NUMBER}</Text>
               </Text>
             </View>
           </View>
@@ -486,7 +557,7 @@ export default function Coins() {
           <View style={styles.tabContent}>
             <Text style={styles.sectionTitle}>Unlock Features</Text>
             <Text style={styles.sectionSubtitle}>
-              You have {coins} coins — tap any feature to use it!
+              You have {coins} coins — tap a feature to use it!
             </Text>
             <View style={styles.featuresGrid}>
               {COIN_FEATURES.map(feature => (
@@ -515,35 +586,41 @@ export default function Coins() {
           <View style={styles.tabContent}>
             <Text style={styles.sectionTitle}>Earn Free Coins! 🎁</Text>
             <Text style={styles.sectionSubtitle}>
-              Complete these activities to earn free Pivvo Coins!
+              Complete real tasks to earn free Pivvo Coins!
             </Text>
             {EARN_TASKS.map(task => {
-              const oneTime = ['complete_profile', 'verify_photo', 'first_match'].includes(task.id);
-              const claimed = claimedTasks.includes(task.id);
+              const claimed = task.oneTime && claimedTasks.includes(task.id);
               return (
                 <TouchableOpacity key={task.id}
-                  style={[styles.earnCard, claimed && oneTime && styles.earnCardClaimed]}
+                  style={[styles.earnCard, claimed && styles.earnCardClaimed]}
                   onPress={() => handleEarnTask(task)}
-                  disabled={oneTime && claimed}>
+                  disabled={claimed}>
                   <View style={styles.earnIconContainer}>
                     <Text style={styles.earnIcon}>{task.icon}</Text>
                   </View>
                   <View style={styles.earnInfo}>
                     <Text style={styles.earnLabel}>{task.label}</Text>
                     <Text style={styles.earnDesc}>{task.desc}</Text>
-                    {oneTime && claimed && (
-                      <Text style={styles.claimedText}>✅ Already claimed</Text>
-                    )}
+                    {claimed && <Text style={styles.claimedText}>✅ Already claimed</Text>}
                   </View>
                   <View style={styles.earnCoins}>
-                    <Text style={[styles.earnCoinsText, claimed && oneTime && { color: '#ccc' }]}>
-                      +{task.coins}
-                    </Text>
+                    <Text style={[styles.earnCoinsText, claimed && { color: '#ccc' }]}>+{task.coins}</Text>
                     <Text style={styles.earnCoinsLabel}>🪙</Text>
                   </View>
                 </TouchableOpacity>
               );
             })}
+
+            <View style={styles.earnInfoCard}>
+              <Text style={styles.earnInfoTitle}>💡 How Earning Works</Text>
+              <Text style={styles.earnInfoText}>
+                {'• Daily Login: Claim every day you open Pivvo\n'}
+                {'• Complete Profile: Fill in your full dating profile\n'}
+                {'• First Match: Get your first dating match\n'}
+                {'• Weekly Active: Log in 5 days in a row\n\n'}
+                {'All tasks are verified automatically before coins are awarded!'}
+              </Text>
+            </View>
           </View>
         )}
 
@@ -582,7 +659,6 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 6 },
   sectionSubtitle: { fontSize: 14, color: '#888', marginBottom: 20, lineHeight: 22 },
 
-  // Package cards
   packageCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#FFE0E0', position: 'relative', overflow: 'hidden' },
   popularCard: { borderColor: '#FF4458', borderWidth: 2, backgroundColor: '#FFF8F8' },
   popularBadge: { position: 'absolute', top: 0, right: 0, backgroundColor: '#FF4458', paddingVertical: 4, paddingHorizontal: 12, borderBottomLeftRadius: 12 },
@@ -598,7 +674,10 @@ const styles = StyleSheet.create({
   buyBtn: { borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 },
   buyBtnText: { fontSize: 13, fontWeight: '700' },
 
-  // Payment flow
+  paymentInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
+  paymentInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
+  paymentInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
+
   paymentCard: { margin: 16, backgroundColor: '#fff', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#FFE0E0' },
   paymentTitle: { fontSize: 22, fontWeight: 'bold', color: '#333', textAlign: 'center', marginBottom: 4 },
   paymentCoins: { fontSize: 32, fontWeight: 'bold', color: '#FF4458', textAlign: 'center', marginBottom: 4 },
@@ -618,19 +697,13 @@ const styles = StyleSheet.create({
   mpesaCodeInput: { borderWidth: 2, borderColor: '#FF4458', borderRadius: 12, padding: 14, fontSize: 18, color: '#333', textAlign: 'center', marginBottom: 16, backgroundColor: '#FFF8F8', letterSpacing: 2 },
   confirmBtn: { backgroundColor: '#FF4458', borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   confirmBtnText: { color: '#fff', fontSize: 18, fontWeight: '700' },
-  whatsappHelp: { backgroundColor: '#25D366' + '22', borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: '#25D366' + '44', alignItems: 'center' },
-  whatsappHelpText: { fontSize: 14, color: '#333', textAlign: 'center', lineHeight: 22 },
-  whatsappNumber: { fontSize: 16, fontWeight: '700', color: '#25D366' },
-  paymentNote: { backgroundColor: '#f5f5f5', borderRadius: 12, padding: 14 },
-  paymentNoteText: { fontSize: 13, color: '#666', lineHeight: 20 },
-  paymentInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
-  paymentInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
-  paymentInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
+  importantNote: { backgroundColor: '#FFF8F0', borderRadius: 12, padding: 16, borderWidth: 1, borderColor: '#FFD0A0' },
+  importantNoteTitle: { fontSize: 14, fontWeight: '700', color: '#FF8C00', marginBottom: 8 },
+  importantNoteText: { fontSize: 13, color: '#555', lineHeight: 22 },
 
-  // Features
   featuresGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   featureCard: { backgroundColor: '#fff', borderRadius: 16, padding: 14, width: '47%', alignItems: 'center', borderWidth: 1, borderColor: '#FFE0E0', position: 'relative', overflow: 'hidden' },
-  featureCardDisabled: { opacity: 0.6 },
+  featureCardDisabled: { opacity: 0.5 },
   featureIcon: { fontSize: 30, marginBottom: 6 },
   featureName: { fontSize: 13, fontWeight: '700', color: '#333', marginBottom: 4, textAlign: 'center' },
   featureCost: { fontSize: 13, color: '#FF4458', fontWeight: '700', marginBottom: 4 },
@@ -639,9 +712,8 @@ const styles = StyleSheet.create({
   featureLocked: { position: 'absolute', top: 6, right: 6 },
   featureLockedText: { fontSize: 14 },
 
-  // Earn
   earnCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 10, gap: 12, borderWidth: 1, borderColor: '#FFE0E0' },
-  earnCardClaimed: { opacity: 0.6, backgroundColor: '#f9f9f9' },
+  earnCardClaimed: { opacity: 0.5, backgroundColor: '#f9f9f9' },
   earnIconContainer: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#FFF0F0', alignItems: 'center', justifyContent: 'center' },
   earnIcon: { fontSize: 26 },
   earnInfo: { flex: 1 },
@@ -651,4 +723,7 @@ const styles = StyleSheet.create({
   earnCoins: { alignItems: 'center' },
   earnCoinsText: { fontSize: 20, fontWeight: 'bold', color: '#FF4458' },
   earnCoinsLabel: { fontSize: 16 },
+  earnInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 16, borderWidth: 1, borderColor: '#FFE0E0' },
+  earnInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
+  earnInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
 });
