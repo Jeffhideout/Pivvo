@@ -489,15 +489,42 @@ export default function Messages() {
 )}
 
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.push('/home' as any)}>
-          <Text style={styles.backText}>← Home</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>💬 Messages</Text>
-        <TouchableOpacity onPress={() => setShowNewChatModal(true)}>
-          <Text style={styles.newMsgBtn}>✏️</Text>
-        </TouchableOpacity>
-      </View>
+<View style={styles.header}>
+  {showNewChatModal ? (
+    <>
+      <TextInput
+        style={{ flex: 1, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 20, paddingHorizontal: 16, height: 40, fontSize: 15, color: '#333', backgroundColor: '#fff' }}
+        placeholder="Enter display name..."
+        placeholderTextColor="#999"
+        value={newChatUsername}
+        onChangeText={setNewChatUsername}
+        autoFocus
+      />
+      <TouchableOpacity
+        style={{ marginLeft: 8, backgroundColor: '#FF4458', borderRadius: 20, paddingHorizontal: 16, height: 40, alignItems: 'center', justifyContent: 'center' }}
+        onPress={handleStartNewChat}>
+        {newChatLoading
+          ? <ActivityIndicator color="#fff" size="small" />
+          : <Text style={{ color: '#fff', fontWeight: '700' }}>Go</Text>}
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={{ marginLeft: 8 }}
+        onPress={() => { setShowNewChatModal(false); setNewChatUsername(''); }}>
+        <Text style={{ fontSize: 20, color: '#888' }}>✕</Text>
+      </TouchableOpacity>
+    </>
+  ) : (
+    <>
+      <TouchableOpacity onPress={() => router.push('/home' as any)}>
+        <Text style={styles.backText}>← Home</Text>
+      </TouchableOpacity>
+      <Text style={styles.headerTitle}>💬 Messages</Text>
+      <TouchableOpacity onPress={() => setShowNewChatModal(true)}>
+        <Text style={styles.newMsgBtn}>✏️</Text>
+      </TouchableOpacity>
+    </>
+  )}
+</View>
 
       {/* Mode Tabs */}
       <View style={styles.modeTabs}>
