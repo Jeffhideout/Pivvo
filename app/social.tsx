@@ -161,6 +161,8 @@ export default function Social() {
 
   // Notifications
   const [notifCount, setNotifCount] = useState(0);
+  const [showNotifPanel, setShowNotifPanel] = useState(false);
+const [notifList, setNotifList] = useState<any[]>([]);
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
@@ -303,37 +305,34 @@ export default function Social() {
   };
 
   const handleOpenNotifications = async () => {
-  if (!user) return;
-  try {
-    const snap = await getDocs(
-      collection(firestore, 'notifications')
-    );
-    const myNotifs = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .filter((n: any) => n.recipientId === user.uid)
-.sort((a: any, b: any) => b.timestamp?.seconds - a.timestamp?.seconds)
-      .slice(0, 5);
-
-    
-
-    const message = myNotifs.length === 0
-      ? 'No notifications yet!'
-      : myNotifs.map((n: any) => `• ${n.message}`).join('\n\n');
-
-    if (typeof window !== 'undefined' && window.alert) {
-      window.alert('🔔 Notifications\n\n' + message);
-    } else {
-      Alert.alert('🔔 Notifications', message);
+    if (!user) return;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(firestore, 'notifications'),
+          where('recipientId', '==', user.uid),
+          orderBy('timestamp', 'desc'),
+          limit(10)
+        )
+      );
+      // Mark all as read
+      for (const d of snap.docs) {
+        await updateDoc(d.ref, { read: true });
+      }
+      setNotifCount(0);
+      const notifs = snap.docs.map(d => d.data());
+      if (notifs.length === 0) {
+        Alert.alert('🔔 Notifications', 'No new notifications!');
+      } else {
+        Alert.alert(
+          '🔔 Notifications',
+          notifs.slice(0, 5).map((n: any) => `• ${n.message}`).join('\n\n')
+        );
+      }
+    } catch (e) {
+      Alert.alert('🔔 Notifications', 'Could not load notifications.');
     }
-  } catch (e) {
-    console.error('notifications error:', e);
-    if (typeof window !== 'undefined' && window.alert) {
-      window.alert('🔔 Notifications\n\nNo notifications yet!');
-    } else {
-      Alert.alert('🔔 Notifications', 'No notifications yet!');
-    }
-  }
-};
+  };
 
   // ── Orbit / Follow ─────────────────────────────────────────────────────────
 
@@ -361,24 +360,6 @@ export default function Social() {
         setOrbitMap(prev => ({ ...prev, [targetUserId]: true }));
         setFeed(prev => prev.map(p => p.userId === targetUserId ? { ...p, orbiting: true } : p));
         await sendNotification(targetUserId, 'orbit', `${user.displayName || 'Someone'} started orbiting you! 🌍`);
-        // Create conversation so they can message each other
-const convoId = [user.uid, targetUserId].sort().join('_');
-const convoRef = doc(firestore, 'conversations', convoId);
-const convoSnap = await getDoc(convoRef);
-if (!convoSnap.exists()) {
-  await setDoc(convoRef, {
-    participants: [user.uid, targetUserId],
-    participantNames: {
-      [user.uid]: user.displayName || 'You',
-      [targetUserId]: targetName,
-    },
-    type: 'social',
-    lastMessage: `${user.displayName || 'Someone'} started orbiting you! Say hello 👋`,
-    lastMessageTime: serverTimestamp(),
-    unreadCount: { [user.uid]: 0, [targetUserId]: 1 },
-    createdAt: serverTimestamp(),
-  });
-}
         Alert.alert('🌍 Orbiting!', `You are now orbiting ${targetName}!`);
       }
     } catch (e) {
@@ -822,9 +803,37 @@ if (activeStory) {
 }
   return (
     <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+  style={styles.container}
+  behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+>
+  {showNotifPanel && (
+    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 999 }}>
+      <View style={{ backgroundColor: '#fff', margin: 16, marginTop: 100, borderRadius: 16, padding: 16 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 16 }}>
+          <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#333' }}>🔔 Notifications</Text>
+          <TouchableOpacity onPress={() => setShowNotifPanel(false)}>
+            <Text style={{ fontSize: 20, color: '#888' }}>✕</Text>
+          </TouchableOpacity>
+        </View>
+        <ScrollView>
+          {notifList.length === 0
+            ? <Text style={{ color: '#888', textAlign: 'center', padding: 20 }}>No notifications yet!</Text>
+            : notifList.map((n: any) => (
+              <View key={n.id} style={{ padding: 12, borderBottomWidth: 1, borderBottomColor: '#f0f0f0', flexDirection: 'row', gap: 10 }}>
+                <Text style={{ fontSize: 20 }}>
+                  {n.type === 'orbit' ? '🌍' : n.type === 'vibe' ? '🔥' : n.type === 'match' ? '💘' : '🔔'}
+                </Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, color: '#333', lineHeight: 20 }}>{n.message}</Text>
+                  <Text style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{n.timestamp?.toDate?.()?.toLocaleString() || ''}</Text>
+                </View>
+              </View>
+            ))
+          }
+        </ScrollView>
+      </View>
+    </View>
+  )}
 
       {/* ── Header ── */}
       <View style={styles.header}>
