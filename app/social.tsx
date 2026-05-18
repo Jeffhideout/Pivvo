@@ -318,15 +318,22 @@ export default function Social() {
     }
     setNotifCount(0);
 
-    Alert.alert(
-      '🔔 Notifications',
-      myNotifs.length === 0
-        ? 'No notifications yet!'
-        : myNotifs.map((n: any) => `• ${n.message}`).join('\n\n')
-    );
+    const message = myNotifs.length === 0
+      ? 'No notifications yet!'
+      : myNotifs.map((n: any) => `• ${n.message}`).join('\n\n');
+
+    if (typeof window !== 'undefined' && window.alert) {
+      window.alert('🔔 Notifications\n\n' + message);
+    } else {
+      Alert.alert('🔔 Notifications', message);
+    }
   } catch (e) {
     console.error('notifications error:', e);
-    Alert.alert('🔔 Notifications', 'No notifications yet!');
+    if (typeof window !== 'undefined' && window.alert) {
+      window.alert('🔔 Notifications\n\nNo notifications yet!');
+    } else {
+      Alert.alert('🔔 Notifications', 'No notifications yet!');
+    }
   }
 };
 
