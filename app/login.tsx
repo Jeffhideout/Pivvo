@@ -20,7 +20,7 @@ export default function Login() {
     setLoading(true);
     try {
       await signInWithEmailAndPassword(auth, email, password);
-      router.push('/home' as any);
+      router.replace('/home' as any);
     } catch (error: any) {
       if (error.code === 'auth/user-not-found') {
         Alert.alert('Error', 'No account found with this email!! Sign up instead!!');
