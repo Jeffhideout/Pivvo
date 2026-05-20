@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import {
   addDoc,
   collection,
@@ -158,6 +159,10 @@ export default function Coins() {
     onConfirm: () => {},
     onCancel: () => {},
   });
+  const [flutterwaveLoading, setFlutterwaveLoading] = useState(false);
+
+  const FLUTTERWAVE_FUNCTION_URL =
+    'https://us-central1-pivvo-d8371.cloudfunctions.net/createFlutterwaveCheckout';
 
   // ── Show modal helper ──────────────────────────────────────────────────────
 
@@ -245,6 +250,71 @@ export default function Coins() {
   const handleBuy = (pkg: any) => {
     setSelectedPackage({ ...pkg, total: pkg.coins + pkg.bonus });
     setPaymentStep(1);
+  };
+
+  const handleFlutterwaveBuy = async (pkg: any) => {
+    if (!user) {
+      showModal({
+        icon: '⚠️',
+        title: 'Sign in first',
+        message: 'Please sign in to purchase coins with Flutterwave.',
+      });
+      return;
+    }
+
+    const amount = Number(pkg.ksh.replace(/[^0-9.]/g, ''));
+    if (!amount || isNaN(amount)) {
+      showModal({
+        icon: '❌',
+        title: 'Invalid package amount',
+        message: 'Unable to start Flutterwave checkout for this package.',
+      });
+      return;
+    }
+
+    setFlutterwaveLoading(true);
+    try {
+      const response = await fetch(FLUTTERWAVE_FUNCTION_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount,
+          currency: 'KES',
+          customerEmail: user.email || '',
+          customerName: user.displayName || 'Pivvo User',
+          packageId: pkg.id,
+          packageName: pkg.name,
+          coinsToAdd: pkg.coins + pkg.bonus,
+          uid: user.uid,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || data.message || 'Unable to create Flutterwave checkout.');
+      }
+
+      const link = data.link || data.authorization_url;
+      if (!link) {
+        throw new Error('Checkout link not returned from Flutterwave service.');
+      }
+
+      await WebBrowser.openBrowserAsync(link);
+      showModal({
+        icon: '🚀',
+        title: 'Flutterwave checkout opened',
+        message:
+          'Complete your payment in the browser, then return to Pivvo. Your purchase is pending verification.',
+      });
+    } catch (error: any) {
+      showModal({
+        icon: '❌',
+        title: 'Payment error',
+        message: error?.message || 'Unable to start Flutterwave payment. Please try again.',
+      });
+    } finally {
+      setFlutterwaveLoading(false);
+    }
   };
 
   const handleConfirmPayment = async () => {
@@ -631,12 +701,10 @@ export default function Coins() {
           <View style={styles.tabContent}>
             <Text style={styles.sectionTitle}>Choose a Package</Text>
             <Text style={styles.sectionSubtitle}>
-              Pay via M-PESA · Coins added after verification
+              Pay via M-PESA or Flutterwave · Coins added after verification
             </Text>
             {COIN_PACKAGES.map(pkg => (
-              <TouchableOpacity key={pkg.id}
-                style={[styles.packageCard, pkg.popular && styles.popularCard]}
-                onPress={() => handleBuy(pkg)}>
+              <View key={pkg.id} style={[styles.packageCard, pkg.popular && styles.popularCard]}>
                 {pkg.popular && (
                   <View style={styles.popularBadge}>
                     <Text style={styles.popularText}>⭐ MOST POPULAR</Text>
@@ -656,19 +724,29 @@ export default function Coins() {
                   <Text style={[styles.packageKsh, pkg.popular && { color: '#FF4458', fontWeight: '700' }]}>
                     {pkg.ksh}
                   </Text>
-                  <View style={[styles.buyBtn, { backgroundColor: pkg.popular ? '#FF4458' : '#FFF0F0' }]}>
-                    <Text style={[styles.buyBtnText, { color: pkg.popular ? '#fff' : '#FF4458' }]}>Buy →</Text>
+                  <View style={styles.buyActions}>
+                    <TouchableOpacity
+                      style={[styles.buyBtn, { backgroundColor: pkg.popular ? '#FF4458' : '#FFF0F0' }]} 
+                      onPress={() => handleBuy(pkg)}>
+                      <Text style={[styles.buyBtnText, { color: pkg.popular ? '#fff' : '#FF4458' }]}>M-PESA</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.flutterwaveBtn, pkg.popular && { borderColor: '#FF4458' }]} 
+                      onPress={() => handleFlutterwaveBuy(pkg)}
+                      disabled={flutterwaveLoading}>
+                      <Text style={styles.flutterwaveBtnText}>Flutterwave</Text>
+                    </TouchableOpacity>
                   </View>
                 </View>
-              </TouchableOpacity>
+              </View>
             ))}
             <View style={styles.paymentInfoCard}>
               <Text style={styles.paymentInfoTitle}>📱 How Payments Work</Text>
               <Text style={styles.paymentInfoText}>
-                1. Choose a package and tap Buy{'\n'}
-                2. Send the amount via M-PESA to <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>{'\n'}
-                3. Enter your M-PESA transaction code{'\n'}
-                4. Coins added within 1-2 hours{'\n\n'}
+                1. Choose a package and tap M-PESA or Flutterwave{'\n'}
+                2. For M-PESA, send the amount to <Text style={{ fontWeight: '700' }}>{MPESA_NUMBER}</Text>{'\n'}
+                3. For Flutterwave, complete the checkout in the browser{'\n'}
+                4. Coins added after payment verification{'\n\n'}
                 💬 WhatsApp for instant help:{'\n'}
                 <Text style={{ fontWeight: '700', color: '#25D366' }}>+{WHATSAPP_NUMBER}</Text>
               </Text>
@@ -792,6 +870,9 @@ const styles = StyleSheet.create({
   packageKsh: { fontSize: 16, color: '#333', fontWeight: '600' },
   buyBtn: { borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 },
   buyBtnText: { fontSize: 13, fontWeight: '700' },
+  buyActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  flutterwaveBtn: { borderRadius: 8, borderWidth: 1, borderColor: '#FF4458', paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#fff' },
+  flutterwaveBtnText: { fontSize: 13, fontWeight: '700', color: '#FF4458' },
   paymentInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
   paymentInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
   paymentInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
