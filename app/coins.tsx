@@ -730,12 +730,15 @@ export default function Coins() {
                       onPress={() => handleBuy(pkg)}>
                       <Text style={[styles.buyBtnText, { color: pkg.popular ? '#fff' : '#FF4458' }]}>M-PESA</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.flutterwaveBtn, pkg.popular && { borderColor: '#FF4458' }]} 
-                      onPress={() => handleFlutterwaveBuy(pkg)}
-                      disabled={flutterwaveLoading}>
-                      <Text style={styles.flutterwaveBtnText}>Flutterwave</Text>
-                    </TouchableOpacity>
+                    <View style={styles.flutterwaveGroup}>
+                      <TouchableOpacity
+                        style={[styles.flutterwaveBtn, pkg.popular && { borderColor: '#FF4458' }]} 
+                        onPress={() => handleFlutterwaveBuy(pkg)}
+                        disabled={flutterwaveLoading}>
+                        <Text style={styles.flutterwaveBtnText}>Flutterwave (fees apply)</Text>
+                      </TouchableOpacity>
+                      <Text style={styles.flutterwaveHint}>Flutterwave fees apply</Text>
+                    </View>
                   </View>
                 </View>
               </View>
@@ -749,6 +752,9 @@ export default function Coins() {
                 4. Coins added after payment verification{'\n\n'}
                 💬 WhatsApp for instant help:{'\n'}
                 <Text style={{ fontWeight: '700', color: '#25D366' }}>+{WHATSAPP_NUMBER}</Text>
+              </Text>
+              <Text style={styles.paymentNote}>
+                Note: Flutterwave charges processing fees on payments, so the amount you receive may be slightly lower than the customer’s payment.
               </Text>
             </View>
           </View>
@@ -871,9 +877,12 @@ const styles = StyleSheet.create({
   buyBtn: { borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 },
   buyBtnText: { fontSize: 13, fontWeight: '700' },
   buyActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  flutterwaveGroup: { alignItems: 'center' },
   flutterwaveBtn: { borderRadius: 8, borderWidth: 1, borderColor: '#FF4458', paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#fff' },
   flutterwaveBtnText: { fontSize: 13, fontWeight: '700', color: '#FF4458' },
+  flutterwaveHint: { marginTop: 4, fontSize: 11, color: '#888' },
   paymentInfoCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#FFE0E0' },
+  paymentNote: { fontSize: 13, color: '#666', marginTop: 12, lineHeight: 20 },
   paymentInfoTitle: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 10 },
   paymentInfoText: { fontSize: 14, color: '#555', lineHeight: 24 },
 
