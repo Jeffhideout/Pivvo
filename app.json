@@ -2,6 +2,19 @@
   "expo": {
     "name": "pivvo",
     "slug": "pivvo",
-    "version": "1.0.0"
+    "version": "1.0.0",
+    "extra": {
+      "eas": {
+        "projectId": "c7048ea1-fce6-45af-89b9-36173d2550be"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/c7048ea1-fce6-45af-89b9-36173d2550be"
+    },
+    "android": {},
+    "ios": {}
   }
 }

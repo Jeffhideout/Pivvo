@@ -1,7 +1,7 @@
 import * as WebBrowser from "expo-web-browser";
 import { Alert, Button, Text, View } from "react-native";
 
-const API_URL = "https://better-horses-warn.loca.lt";
+const API_URL = "https://pivvo-backend.onrender.com";
 
 export default function PaymentScreen() {
 
