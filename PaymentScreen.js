@@ -1,13 +1,23 @@
 import * as WebBrowser from "expo-web-browser";
+import { useEffect } from "react";
 import { Alert, Button, Text, View } from "react-native";
 
 const API_URL = "https://pivvo-backend.onrender.com";
 
+const wakeUpBackend = async () => {
+  try {
+    await fetch(`${API_URL}/health`);
+  } catch (e) {}
+};
+
 export default function PaymentScreen() {
+
+  useEffect(() => {
+    wakeUpBackend();
+  }, []);
 
   const handlePayment = async () => {
     try {
-
       const response = await fetch(
         `${API_URL}/api/payments/create-payment`,
         {
@@ -34,7 +44,14 @@ export default function PaymentScreen() {
 
     } catch (error) {
       console.log(error);
-      Alert.alert("Error", "Failed to fetch");
+      if (error.message?.includes('fetch')) {
+        Alert.alert(
+          "Server Starting Up",
+          "Our server is waking up, please wait 30 seconds and try again!"
+        );
+      } else {
+        Alert.alert("Error", "Payment failed. Please try again.");
+      }
     }
   };
 
