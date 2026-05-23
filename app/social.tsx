@@ -17,10 +17,15 @@ import {
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
@@ -102,7 +107,6 @@ export default function Social() {
 
   // Feed
   const [feed, setFeed] = useState<any[]>([]);
-  const [selectedPost, setSelectedPost] = useState<any>(null);
   const [feedLoading, setFeedLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('PULSE');
 
@@ -127,6 +131,9 @@ export default function Social() {
   const [storyMedia, setStoryMedia] = useState<any>(null);
   const [storyPosting, setStoryPosting] = useState(false);
 
+  // Post detail modal
+  const [selectedPost, setSelectedPost] = useState<any>(null);
+
   // Zones
   const [joinedZones, setJoinedZones] = useState<string[]>([]);
   const [activeZoneId, setActiveZoneId] = useState<string | null>(null);
@@ -149,8 +156,8 @@ export default function Social() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<{ users: any[]; posts: any[] }>({ users: [], posts: [] });
   const [searching, setSearching] = useState(false);
-const [showNewChat, setShowNewChat] = useState(false);
-const [newChatUsername, setNewChatUsername] = useState('');
+  const [showNewChat, setShowNewChat] = useState(false);
+  const [newChatUsername, setNewChatUsername] = useState('');
   const [trendingTags, setTrendingTags] = useState<{ tag: string; count: number }[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
 
@@ -205,18 +212,25 @@ const [newChatUsername, setNewChatUsername] = useState('');
     } catch (e) { console.error('fetchJoinedZones:', e); }
   };
 
+  // ── Spark 24hr expiry: filter out sparks older than 24 hours ──────────────
   const fetchStories = async () => {
     try {
-      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const snap = await getDocs(
         query(
           collection(firestore, 'stories'),
-          where('timestamp', '>=', twentyFourHoursAgo),
           orderBy('timestamp', 'desc'),
           limit(20)
         )
       );
-      setStories(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const now = Date.now();
+      const twentyFourHours = 24 * 60 * 60 * 1000;
+      const validStories = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter((s: any) => {
+          const ts = s.timestamp?.toMillis?.() || s.timestamp?.seconds * 1000 || 0;
+          return now - ts < twentyFourHours;
+        });
+      setStories(validStories);
     } catch (e) { console.error('fetchStories:', e); }
   };
 
@@ -303,41 +317,37 @@ const [newChatUsername, setNewChatUsername] = useState('');
   };
 
   const handleOpenNotifications = async () => {
-  if (!user) return;
-  try {
-    const snap = await getDocs(
-      collection(firestore, 'notifications')
-    );
-    const myNotifs = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .filter((n: any) => n.recipientId === user.uid)
-.sort((a: any, b: any) => b.timestamp?.seconds - a.timestamp?.seconds)
-      .slice(0, 5);
+    if (!user) return;
+    try {
+      const snap = await getDocs(collection(firestore, 'notifications'));
+      const myNotifs = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter((n: any) => n.recipientId === user.uid)
+        .sort((a: any, b: any) => b.timestamp?.seconds - a.timestamp?.seconds)
+        .slice(0, 5);
 
-    
+      const message = myNotifs.length === 0
+        ? 'No notifications yet!'
+        : myNotifs.map((n: any) => `• ${n.message}`).join('\n\n');
 
-    const message = myNotifs.length === 0
-      ? 'No notifications yet!'
-      : myNotifs.map((n: any) => `• ${n.message}`).join('\n\n');
-
-    if (typeof window !== 'undefined' && window.alert) {
-      window.alert('🔔 Notifications\n\n' + message);
-    } else {
-      Alert.alert('🔔 Notifications', message);
+      if (typeof window !== 'undefined' && window.alert) {
+        window.alert('🔔 Notifications\n\n' + message);
+      } else {
+        Alert.alert('🔔 Notifications', message);
+      }
+    } catch (e) {
+      console.error('notifications error:', e);
+      if (typeof window !== 'undefined' && window.alert) {
+        window.alert('🔔 Notifications\n\nNo notifications yet!');
+      } else {
+        Alert.alert('🔔 Notifications', 'No notifications yet!');
+      }
     }
-  } catch (e) {
-    console.error('notifications error:', e);
-    if (typeof window !== 'undefined' && window.alert) {
-      window.alert('🔔 Notifications\n\nNo notifications yet!');
-    } else {
-      Alert.alert('🔔 Notifications', 'No notifications yet!');
-    }
-  }
-};
+  };
 
   // ── Orbit / Follow ─────────────────────────────────────────────────────────
 
-const handleOrbit = async (targetUserId: string, targetName: string) => {
+  const handleOrbit = async (targetUserId: string, targetName: string) => {
     if (!user) { Alert.alert('Sign In Required', 'You need to be signed in to orbit someone!'); return; }
     if (targetUserId === user.uid) { Alert.alert('Hey!', "You can't orbit yourself 😄"); return; }
 
@@ -347,13 +357,10 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
 
     try {
       if (isOrbiting) {
-        // DELETE FUNCTIONALITY: This removes the existing orbit/follow record
         await deleteDoc(orbitRef);
         setOrbitMap(prev => { const n = { ...prev }; delete n[targetUserId]; return n; });
         setFeed(prev => prev.map(p => p.userId === targetUserId ? { ...p, orbiting: false } : p));
-        Alert.alert('Stopped Orbiting', `You are no longer orbiting ${targetName}.`);
       } else {
-        // CREATE FUNCTIONALITY
         await setDoc(orbitRef, {
           followerId: user.uid,
           followerName: user.displayName || 'You',
@@ -364,8 +371,23 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
         setOrbitMap(prev => ({ ...prev, [targetUserId]: true }));
         setFeed(prev => prev.map(p => p.userId === targetUserId ? { ...p, orbiting: true } : p));
         await sendNotification(targetUserId, 'orbit', `${user.displayName || 'Someone'} started orbiting you! 🌍`);
-        
-        // ... (rest of your conversation creation code)
+        const convoId = [user.uid, targetUserId].sort().join('_');
+        const convoRef = doc(firestore, 'conversations', convoId);
+        const convoSnap = await getDoc(convoRef);
+        if (!convoSnap.exists()) {
+          await setDoc(convoRef, {
+            participants: [user.uid, targetUserId],
+            participantNames: {
+              [user.uid]: user.displayName || 'You',
+              [targetUserId]: targetName,
+            },
+            type: 'social',
+            lastMessage: `${user.displayName || 'Someone'} started orbiting you! Say hello 👋`,
+            lastMessageTime: serverTimestamp(),
+            unreadCount: { [user.uid]: 0, [targetUserId]: 1 },
+            createdAt: serverTimestamp(),
+          });
+        }
         Alert.alert('🌍 Orbiting!', `You are now orbiting ${targetName}!`);
       }
     } catch (e) {
@@ -377,7 +399,6 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
   // ── Vibes ──────────────────────────────────────────────────────────────────
 
   const handleVibe = async (postId: string, vibe: string, postOwnerId: string) => {
-    // Optimistic UI update
     setFeed(prev => prev.map(post => {
       if (post.id !== postId) return post;
       const newVibes = { ...(post.vibes || {}) };
@@ -483,7 +504,6 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
 
       if (selectedMedia) {
         setMediaUploading(true);
-        // Upload to Cloudinary
         mediaUrl = await uploadToCloudinary(
           selectedMedia.uri,
           selectedMedia.type === 'video' ? 'video' : 'image'
@@ -513,7 +533,6 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
 
       await createPost(postData);
 
-      // Index hashtags for trending
       const tags = (newPost.match(/#\w+/g) || []).map(t => t.toLowerCase());
       for (const tag of tags) {
         const tagRef = doc(firestore, 'hashtags', tag);
@@ -536,6 +555,43 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
       setPosting(false);
       setMediaUploading(false);
     }
+  };
+
+  // ── Delete Post ────────────────────────────────────────────────────────────
+
+  const handleDeletePost = (postId: string) => {
+    Alert.alert('Delete Post', 'Are you sure you want to delete this post?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive', onPress: async () => {
+          try {
+            await deleteDoc(doc(firestore, 'posts', postId));
+            setFeed(prev => prev.filter(p => p.id !== postId));
+          } catch (e) {
+            Alert.alert('Error', 'Could not delete post.');
+          }
+        }
+      }
+    ]);
+  };
+
+  // ── Delete Spark / Story ───────────────────────────────────────────────────
+
+  const handleDeleteStory = (storyId: string) => {
+    Alert.alert('Delete Spark', 'Are you sure you want to delete this Spark?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive', onPress: async () => {
+          try {
+            await deleteDoc(doc(firestore, 'stories', storyId));
+            setStories(prev => prev.filter(s => s.id !== storyId));
+            if (activeStory?.id === storyId) setActiveStory(null);
+          } catch (e) {
+            Alert.alert('Error', 'Could not delete Spark.');
+          }
+        }
+      }
+    ]);
   };
 
   // ── Stories ────────────────────────────────────────────────────────────────
@@ -580,12 +636,12 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
   };
 
   const handleStoryPress = (story: any) => {
-  if (story.isYou) { 
-    setShowStoryBox(true); 
-    return; 
-  }
-  setActiveStory(story);
-};
+    if (story.isYou) {
+      setShowStoryBox(true);
+      return;
+    }
+    setActiveStory(story);
+  };
 
   // ── Zones ──────────────────────────────────────────────────────────────────
 
@@ -652,7 +708,6 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
     try {
       let mediaUrl = '';
       if (listingMedia) {
-        // Upload listing photo to Cloudinary
         mediaUrl = await uploadToCloudinary(listingMedia.uri, 'image');
       }
       await addDoc(collection(firestore, 'marketListings'), {
@@ -742,8 +797,6 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
     setSearching(true);
     try {
       const lower = text.toLowerCase();
-
-      // Search users by displayNameLower field
       let users: any[] = [];
       try {
         const usersSnap = await getDocs(
@@ -757,7 +810,6 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
         users = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       } catch (_) {}
 
-      // Search posts by keyword (client-side filter on recent posts)
       const postsSnap = await getDocs(
         query(collection(firestore, 'posts'), orderBy('timestamp', 'desc'), limit(50))
       );
@@ -795,21 +847,955 @@ const handleOrbit = async (targetUserId: string, targetName: string) => {
   const activeZoneData = ALL_ZONES.find(z => z.id === activeZoneId);
 
   // ─── Render ───────────────────────────────────────────────────────────────
-if (activeStory) {
+
+  // ── Full post detail modal ─────────────────────────────────────────────────
+  if (selectedPost) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#000' }}>
+        <TouchableOpacity
+          style={{ position: 'absolute', top: 50, right: 20, zIndex: 10 }}
+          onPress={() => setSelectedPost(null)}>
+          <Text style={{ color: '#fff', fontSize: 30 }}>✕</Text>
+        </TouchableOpacity>
+        <ScrollView contentContainerStyle={{ paddingTop: 80, paddingBottom: 40, paddingHorizontal: 16 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+            <View style={styles.cardAvatar}>
+              <Text style={styles.cardAvatarText}>{selectedPost.avatar}</Text>
+            </View>
+            <View>
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 16 }}>{selectedPost.displayName}</Text>
+              <Text style={{ color: '#aaa', fontSize: 12 }}>@{selectedPost.username} · {selectedPost.time}</Text>
+            </View>
+          </View>
+          {selectedPost.content ? (
+            <Text style={{ color: '#fff', fontSize: 16, lineHeight: 26, marginBottom: 20 }}>
+              {selectedPost.content}
+            </Text>
+          ) : null}
+          {selectedPost.mediaUrl && selectedPost.mediaType !== 'video' ? (
+            <Image
+              source={{ uri: selectedPost.mediaUrl }}
+              style={{ width: '100%', height: 420, borderRadius: 16 }}
+              resizeMode="contain"
+            />
+          ) : null}
+          {selectedPost.mediaUrl && selectedPost.mediaType === 'video' ? (
+            <View style={styles.videoPlaceholder}>
+              <Text style={styles.videoPlayIcon}>▶️</Text>
+              <Text style={styles.videoPlayText}>Tap to play video</Text>
+            </View>
+          ) : null}
+          <View style={{ marginTop: 20, flexDirection: 'row', gap: 12 }}>
+            <Text style={{ color: '#aaa', fontSize: 14 }}>{getTopVibes(selectedPost.vibes)} {getTotalVibes(selectedPost.vibes)} vibes</Text>
+            <Text style={{ color: '#aaa', fontSize: 14 }}>💬 {(selectedPost.comments || []).length} echoes</Text>
+            <Text style={{ color: '#aaa', fontSize: 14 }}>🔁 {selectedPost.ripples || 0} ripples</Text>
+          </View>
+          {(selectedPost.comments || []).length > 0 && (
+            <View style={{ marginTop: 20 }}>
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15, marginBottom: 12 }}>Echoes</Text>
+              {selectedPost.comments.map((comment: any) => (
+                <View key={comment.id} style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                  <View style={[styles.commentAvatar, { backgroundColor: '#FF4458' }]}>
+                    <Text style={styles.commentAvatarText}>{comment.username[0].toUpperCase()}</Text>
+                  </View>
+                  <View style={{ flex: 1, backgroundColor: '#1a1a1a', borderRadius: 12, padding: 10 }}>
+                    <Text style={{ color: '#FF4458', fontWeight: '700', fontSize: 12, marginBottom: 2 }}>@{comment.username}</Text>
+                    <Text style={{ color: '#eee', fontSize: 14 }}>{comment.text}</Text>
+                    <Text style={{ color: '#666', fontSize: 11, marginTop: 4 }}>{comment.time}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // ── Active story viewer ────────────────────────────────────────────────────
+  if (activeStory) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+        <TouchableOpacity style={{ position: 'absolute', top: 50, right: 20 }} onPress={() => setActiveStory(null)}>
+          <Text style={{ color: '#fff', fontSize: 30 }}>✕</Text>
+        </TouchableOpacity>
+        {/* Delete button for owner */}
+        {activeStory.userId === user?.uid && (
+          <TouchableOpacity
+            style={{ position: 'absolute', top: 50, left: 20 }}
+            onPress={() => handleDeleteStory(activeStory.id)}>
+            <Text style={{ color: '#FF4458', fontSize: 16, fontWeight: '700' }}>🗑️ Delete</Text>
+          </TouchableOpacity>
+        )}
+        <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 16 }}>✨ {activeStory.displayName}'s Spark</Text>
+        {activeStory.mediaUrl ? <Image source={{ uri: activeStory.mediaUrl }} style={{ width: 350, height: 500, borderRadius: 16 }} resizeMode="cover" /> : null}
+        {activeStory.content ? <Text style={{ color: '#fff', fontSize: 16, textAlign: 'center', padding: 24 }}>{activeStory.content}</Text> : null}
+      </View>
+    );
+  }
+
   return (
-    <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
-      <TouchableOpacity style={{ position: 'absolute', top: 50, right: 20 }} onPress={() => setActiveStory(null)}>
-        <Text style={{ color: '#fff', fontSize: 30 }}>✕</Text>
-      </TouchableOpacity>
-      <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 16 }}>✨ {activeStory.displayName}'s Spark</Text>
-      {activeStory.mediaUrl ? <Image source={{ uri: activeStory.mediaUrl }} style={{ width: 350, height: 500, borderRadius: 16 }} resizeMode="cover" /> : null}
-      {activeStory.content ? <Text style={{ color: '#fff', fontSize: 16, textAlign: 'center', padding: 24 }}>{activeStory.content}</Text> : null}
-    </View>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+
+      {/* ── Header ── */}
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <TouchableOpacity style={styles.headerBtn} onPress={handleOpenNotifications}>
+            <Text style={styles.headerBtnText}>🔔</Text>
+            {notifCount > 0 && (
+              <View style={styles.headerBadge}>
+                <Text style={styles.headerBadgeText}>{notifCount > 9 ? '9+' : notifCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.headerBtn} onPress={() => router.push('/messages' as any)}>
+            <Text style={styles.headerBtnText}>💬</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.headerCenter}>
+          <Text style={styles.logo}>Pivvo</Text>
+          <View style={styles.pulseIndicator}>
+            <Text style={styles.pulseText}>● LIVE</Text>
+          </View>
+        </View>
+        <View style={styles.headerRight}>
+          <TouchableOpacity style={styles.headerBtn}
+            onPress={() => Alert.alert('👤 Invite', 'Share your invite link:\npivvo.app/invite/jeff123')}>
+            <Text style={styles.headerBtnText}>👤+</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* ── Tab Bar ── */}
+      <View style={styles.tabBar}>
+        {[
+          { key: 'PULSE', icon: '⚡', label: 'Pulse' },
+          { key: 'ZONES', icon: '⭕', label: 'Zones' },
+          { key: 'MARKET', icon: '🛍️', label: 'Market' },
+          { key: 'EXPLORE', icon: '🔍', label: 'Explore' },
+        ].map(tab => (
+          <TouchableOpacity key={tab.key}
+            style={[styles.tabItem, activeTab === tab.key && styles.tabItemActive]}
+            onPress={() => setActiveTab(tab.key)}>
+            <Text style={styles.tabIcon}>{tab.icon}</Text>
+            <Text style={[styles.tabLabel, activeTab === tab.key && styles.tabLabelActive]}>
+              {tab.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+
+        {/* ═══════════════ PULSE TAB ═══════════════ */}
+        {activeTab === 'PULSE' && (
+          <>
+            {/* Create Post Bar — moved above stories */}
+            <View style={styles.createBar}>
+              <View style={styles.createAvatar}>
+                <Text style={styles.createAvatarText}>
+                  {user?.displayName?.[0]?.toUpperCase() || 'Y'}
+                </Text>
+              </View>
+              <TouchableOpacity style={styles.createInput} onPress={() => setShowPostBox(true)}>
+                <Text style={styles.createPlaceholder}>What's your vibe today?</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.sparkBtn} onPress={() => setShowStoryBox(true)}>
+                <Text style={styles.sparkBtnText}>✨ Spark</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Stories Row — below create bar */}
+            <View style={styles.storiesSection}>
+              <Text style={styles.storiesSectionLabel}>✨ Sparks</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {storyList.map(story => (
+                  <TouchableOpacity key={story.id} style={styles.storyItem}
+                    onPress={() => handleStoryPress(story)}>
+                    <View style={[styles.storyRing, story.hasNew && styles.storyRingNew]}>
+                      <View style={styles.storyAvatar}>
+                        <Text style={styles.storyAvatarText}>{story.avatar}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.storyUsername} numberOfLines={1}>{story.username}</Text>
+                    {/* Delete button on spark thumbnail for owner */}
+                    {!story.isYou && story.userId === user?.uid && (
+                      <TouchableOpacity
+                        onPress={() => handleDeleteStory(story.id)}
+                        style={styles.storyDeleteBtn}>
+                        <Text style={styles.storyDeleteBtnText}>🗑️</Text>
+                      </TouchableOpacity>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            {/* Story Creation Box */}
+            {showStoryBox && (
+              <View style={styles.storyBox}>
+                <View style={styles.postBoxHeader}>
+                  <Text style={styles.postBoxTitle}>✨ Share a Spark Story</Text>
+                  <TouchableOpacity onPress={() => { setShowStoryBox(false); setStoryText(''); setStoryMedia(null); }}>
+                    <Text style={styles.postBoxClose}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+                <TextInput
+                  style={styles.storyInput}
+                  placeholder="What are you sharing in your Spark?"
+                  placeholderTextColor="#999"
+                  value={storyText}
+                  onChangeText={setStoryText}
+                  multiline
+                  maxLength={280}
+                />
+                {storyMedia && (
+                  <View style={styles.mediaPreview}>
+                    <Image source={{ uri: storyMedia.uri }} style={styles.mediaPreviewImage} resizeMode="cover" />
+                    <TouchableOpacity style={styles.mediaPreviewRemove} onPress={() => setStoryMedia(null)}>
+                      <Text style={styles.mediaPreviewRemoveText}>✕</Text>
+                    </TouchableOpacity>
+                    <View style={styles.mediaPreviewBadge}>
+                      <Text style={styles.mediaPreviewBadgeText}>
+                        {storyMedia.type === 'video' ? '🎬 Video' : '📷 Photo'}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+                <View style={styles.mediaRow}>
+                  <TouchableOpacity style={styles.mediaBtn}
+                    onPress={() => handlePickMedia(setStoryMedia)}>
+                    <Text style={styles.mediaBtnIcon}>📷</Text>
+                    <Text style={styles.mediaBtnText}>Photo/Video</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.pulseBtn, { flex: 1, marginLeft: 8, backgroundColor: '#FF4458' },
+                      storyPosting && { opacity: 0.7 }]}
+                    onPress={handleCreateStory}
+                    disabled={storyPosting}>
+                    {storyPosting
+                      ? <ActivityIndicator color="#fff" size="small" />
+                      : <Text style={styles.pulseBtnText}>✨ Publish Spark</Text>}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {/* Post Creation Box */}
+            {showPostBox && (
+              <View style={[styles.postBox, { backgroundColor: MOOD_COLORS[selectedMood] }]}>
+                <View style={styles.postBoxHeader}>
+                  <Text style={styles.postBoxTitle}>Create a Pulse Post</Text>
+                  <TouchableOpacity onPress={() => { setShowPostBox(false); setSelectedMedia(null); setNewPost(''); }}>
+                    <Text style={styles.postBoxClose}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <TextInput
+                  style={styles.postInput}
+                  placeholder="What's on your mind? Share your vibe! Use #hashtags"
+                  placeholderTextColor="#999"
+                  value={newPost}
+                  onChangeText={setNewPost}
+                  multiline
+                  maxLength={500}
+                />
+
+                {selectedMedia && (
+                  <View style={styles.mediaPreview}>
+                    <Image source={{ uri: selectedMedia.uri }} style={styles.mediaPreviewImage} resizeMode="cover" />
+                    <TouchableOpacity style={styles.mediaPreviewRemove} onPress={() => setSelectedMedia(null)}>
+                      <Text style={styles.mediaPreviewRemoveText}>✕</Text>
+                    </TouchableOpacity>
+                    <View style={styles.mediaPreviewBadge}>
+                      <Text style={styles.mediaPreviewBadgeText}>
+                        {selectedMedia.type === 'video' ? '🎬 Video (Cloudinary)' : '📷 Photo (Cloudinary)'}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
+                <Text style={styles.moodLabel}>Add Media:</Text>
+                <View style={styles.mediaRow}>
+                  <TouchableOpacity
+                    style={[styles.mediaBtn, selectedMedia && styles.mediaBtnSelected]}
+                    onPress={() => handlePickMedia(setSelectedMedia)}>
+                    <Text style={styles.mediaBtnIcon}>{selectedMedia ? '✅' : '📷'}</Text>
+                    <Text style={styles.mediaBtnText}>{selectedMedia ? 'Selected' : 'Photo/Video'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.mediaBtn}
+                    onPress={() => Alert.alert('📍 Location', 'Nairobi, Kenya 📍')}>
+                    <Text style={styles.mediaBtnIcon}>📍</Text>
+                    <Text style={styles.mediaBtnText}>Place</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.moodLabel}>Post Mood:</Text>
+                <View style={styles.moodRow}>
+                  {[
+                    { key: 'red', emoji: '❤️', label: 'Passionate' },
+                    { key: 'blue', emoji: '💙', label: 'Calm' },
+                    { key: 'yellow', emoji: '💛', label: 'Excited' },
+                    { key: 'green', emoji: '💚', label: 'Energized' },
+                  ].map(mood => (
+                    <TouchableOpacity key={mood.key}
+                      style={[styles.moodBtn,
+                        selectedMood === mood.key && { backgroundColor: MOOD_ACCENTS[mood.key] }]}
+                      onPress={() => setSelectedMood(mood.key)}>
+                      <Text style={styles.moodEmoji}>{mood.emoji}</Text>
+                      <Text style={[styles.moodBtnLabel,
+                        selectedMood === mood.key && { color: '#fff' }]}>
+                        {mood.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={styles.moodLabel}>Zone:</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.zoneRow}>
+                    {POST_ZONES.map(zone => (
+                      <TouchableOpacity key={zone}
+                        style={[styles.zoneChip, selectedZone === zone && styles.zoneChipActive]}
+                        onPress={() => setSelectedZone(zone)}>
+                        <Text style={[styles.zoneChipText,
+                          selectedZone === zone && styles.zoneChipTextActive]}>
+                          {zone}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+
+                <View style={styles.postBoxActions}>
+                  <TouchableOpacity style={styles.cancelBtn}
+                    onPress={() => { setShowPostBox(false); setSelectedMedia(null); setNewPost(''); }}>
+                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.pulseBtn,
+                      { backgroundColor: MOOD_ACCENTS[selectedMood] },
+                      (posting || mediaUploading) && { opacity: 0.7 }]}
+                    onPress={handlePost}
+                    disabled={posting || mediaUploading}>
+                    {posting
+                      ? <ActivityIndicator color="#fff" size="small" />
+                      : <Text style={styles.pulseBtnText}>
+                          {mediaUploading ? '☁️ Uploading...' : '⚡ Send Pulse'}
+                        </Text>}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {/* Feed */}
+            {feedLoading
+              ? <ActivityIndicator color="#FF4458" size="large" style={{ marginTop: 40 }} />
+              : feed.length === 0
+                ? <Text style={styles.emptyText}>No posts yet. Be the first to post!</Text>
+                : feed.map(post => (
+                  <View key={post.id}
+                    style={[styles.pulseCard,
+                      { borderLeftColor: MOOD_ACCENTS[post.mood] || '#FF4458' }]}>
+
+                    {/* Card Header */}
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardAvatar}>
+                        <Text style={styles.cardAvatarText}>{post.avatar}</Text>
+                      </View>
+                      <View style={styles.cardMeta}>
+                        <View style={styles.cardNameRow}>
+                          <Text style={styles.cardName}>{post.displayName}</Text>
+                          <View style={[styles.pulseScoreBadge,
+                            { backgroundColor: (MOOD_ACCENTS[post.mood] || '#FF4458') + '22' }]}>
+                            <Text style={[styles.pulseScoreText,
+                              { color: MOOD_ACCENTS[post.mood] || '#FF4458' }]}>
+                              ⚡{post.pulseScore}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.cardSubRow}>
+                          <Text style={styles.cardUsername}>@{post.username}</Text>
+                          <Text style={styles.cardDot}>·</Text>
+                          <Text style={styles.cardTime}>{post.time}</Text>
+                          <Text style={styles.cardDot}>·</Text>
+                          <Text style={[styles.cardZone,
+                            { color: MOOD_ACCENTS[post.mood] || '#FF4458' }]}>
+                            {post.zone}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {post.userId !== user?.uid && (
+                          <TouchableOpacity
+                            style={[styles.orbitBtn,
+                              (orbitMap[post.userId]) && styles.orbitBtnActive]}
+                            onPress={() => handleOrbit(post.userId, post.displayName)}>
+                            <Text style={styles.orbitBtnText}>
+                              {orbitMap[post.userId] ? '🌍 Orbiting' : '＋ Orbit'}
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                        {/* Delete button for post owner */}
+                        {post.userId === user?.uid && (
+                          <TouchableOpacity
+                            style={styles.deletePostBtn}
+                            onPress={() => handleDeletePost(post.id)}>
+                            <Text style={styles.deletePostBtnText}>🗑️</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+
+                    {/* Content */}
+                    <Text style={styles.cardContent}>{post.content}</Text>
+
+                    {/* Media — tap to open full detail */}
+                    {post.mediaUrl ? (
+                      <TouchableOpacity
+                        style={styles.postMediaContainer}
+                        onPress={() => setSelectedPost(post)}
+                        activeOpacity={0.92}>
+                        {post.mediaType === 'video' ? (
+                          <View style={styles.videoPlaceholder}>
+                            <Text style={styles.videoPlayIcon}>▶️</Text>
+                            <Text style={styles.videoPlayText}>Tap to play video</Text>
+                          </View>
+                        ) : (
+                          <Image
+                            source={{ uri: post.mediaUrl }}
+                            style={styles.postMediaImage}
+                            resizeMode="cover"
+                          />
+                        )}
+                        <View style={styles.expandHint}>
+                          <Text style={styles.expandHintText}>⛶ View full</Text>
+                        </View>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    {/* Vibe Summary */}
+                    {getTotalVibes(post.vibes) > 0 && (
+                      <View style={styles.vibeSummary}>
+                        <Text style={styles.vibeEmojis}>{getTopVibes(post.vibes)}</Text>
+                        <Text style={styles.vibeSummaryText}>
+                          {getTotalVibes(post.vibes)} vibes
+                        </Text>
+                        <Text style={styles.vibeSummaryDot}>·</Text>
+                        <TouchableOpacity onPress={() => toggleComments(post.id)}>
+                          <Text style={styles.vibeSummaryText}>
+                            {(post.comments || []).length} comments
+                          </Text>
+                        </TouchableOpacity>
+                        <Text style={styles.vibeSummaryDot}>·</Text>
+                        <Text style={styles.vibeSummaryText}>{post.ripples || 0} ripples</Text>
+                      </View>
+                    )}
+
+                    {/* Actions */}
+                    <View style={styles.cardActions}>
+                      <TouchableOpacity
+                        style={[styles.actionBtn, post.myVibe && styles.actionBtnActive]}
+                        onPress={() => setShowVibePanel(showVibePanel === post.id ? '' : post.id)}>
+                        <Text style={styles.actionBtnText}>{post.myVibe || '🤍'} Vibe</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.actionBtn}
+                        onPress={() => toggleComments(post.id)}>
+                        <Text style={styles.actionBtnText}>💬 Echo</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.actionBtn}
+                        onPress={() => handleRipple(post)}>
+                        <Text style={styles.actionBtnText}>🔁 Ripple</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.actionBtn}
+                        onPress={() => setSelectedPost(post)}>
+                        <Text style={styles.actionBtnText}>👁️ View</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Vibe Panel */}
+                    {showVibePanel === post.id && (
+                      <View style={styles.vibePanel}>
+                        {VIBE_REACTIONS.map(vibe => (
+                          <TouchableOpacity key={vibe.emoji}
+                            style={[styles.vibePanelBtn,
+                              post.myVibe === vibe.emoji && {
+                                backgroundColor: vibe.color + '22',
+                                borderColor: vibe.color,
+                              }]}
+                            onPress={() => handleVibe(post.id, vibe.emoji, post.userId)}>
+                            <Text style={styles.vibePanelEmoji}>{vibe.emoji}</Text>
+                            <Text style={styles.vibePanelLabel}>{vibe.label}</Text>
+                            <Text style={[styles.vibePanelCount, { color: vibe.color }]}>
+                              {(post.vibes || {})[vibe.emoji] || 0}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+
+                    {/* Comments */}
+                    {post.showComments && (
+                      <View style={styles.commentsSection}>
+                        {(post.comments || []).length === 0 && (
+                          <Text style={styles.noComments}>
+                            No echoes yet — be the first! 😄
+                          </Text>
+                        )}
+                        {(post.comments || []).map((comment: any) => (
+                          <View key={comment.id} style={styles.commentRow}>
+                            <View style={styles.commentAvatar}>
+                              <Text style={styles.commentAvatarText}>
+                                {comment.username[0].toUpperCase()}
+                              </Text>
+                            </View>
+                            <View style={styles.commentBubble}>
+                              <Text style={styles.commentUsername}>@{comment.username}</Text>
+                              <Text style={styles.commentText}>{comment.text}</Text>
+                              <Text style={styles.commentTime}>{comment.time}</Text>
+                            </View>
+                          </View>
+                        ))}
+                        <View style={styles.commentInputRow}>
+                          <View style={styles.commentAvatar}>
+                            <Text style={styles.commentAvatarText}>
+                              {user?.displayName?.[0]?.toUpperCase() || 'Y'}
+                            </Text>
+                          </View>
+                          <TextInput
+                            style={styles.commentInput}
+                            placeholder="Add your echo..."
+                            placeholderTextColor="#999"
+                            value={commentInputs[post.id] || ''}
+                            onChangeText={text =>
+                              setCommentInputs(prev => ({ ...prev, [post.id]: text }))}
+                          />
+                          <TouchableOpacity
+                            style={[styles.commentSendBtn,
+                              { backgroundColor: MOOD_ACCENTS[post.mood] || '#FF4458' }]}
+                            onPress={() => handleAddComment(post.id, post.userId)}>
+                            <Text style={styles.commentSendBtnText}>↗</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                ))
+            }
+          </>
+        )}
+
+        {/* ═══════════════ ZONES TAB ═══════════════ */}
+        {activeTab === 'ZONES' && (
+          <View style={styles.tabContent}>
+            {activeZoneId && activeZoneData ? (
+              <>
+                <TouchableOpacity style={styles.backBtn}
+                  onPress={() => { setActiveZoneId(null); setZonePosts([]); }}>
+                  <Text style={styles.backBtnText}>← Back to Zones</Text>
+                </TouchableOpacity>
+                <Text style={styles.tabTitle}>
+                  {activeZoneData.emoji} {activeZoneData.name}
+                </Text>
+                {zoneLoading
+                  ? <ActivityIndicator color="#FF4458" size="large" style={{ marginTop: 20 }} />
+                  : zonePosts.length === 0
+                    ? <Text style={styles.emptyText}>No posts in this zone yet. Post with #{activeZoneData.name} to be first!</Text>
+                    : zonePosts.map(post => (
+                      <View key={post.id}
+                        style={[styles.pulseCard,
+                          { borderLeftColor: MOOD_ACCENTS[post.mood] || '#FF4458' }]}>
+                        <View style={styles.cardHeader}>
+                          <View style={styles.cardAvatar}>
+                            <Text style={styles.cardAvatarText}>{post.avatar}</Text>
+                          </View>
+                          <View style={styles.cardMeta}>
+                            <Text style={styles.cardName}>{post.displayName}</Text>
+                            <Text style={styles.cardUsername}>@{post.username} · {post.time}</Text>
+                          </View>
+                          {post.userId !== user?.uid && (
+                            <TouchableOpacity
+                              style={[styles.orbitBtn, orbitMap[post.userId] && styles.orbitBtnActive]}
+                              onPress={() => handleOrbit(post.userId, post.displayName)}>
+                              <Text style={styles.orbitBtnText}>
+                                {orbitMap[post.userId] ? '🌍 Orbiting' : '＋ Orbit'}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        <Text style={styles.cardContent}>{post.content}</Text>
+                        {post.mediaUrl ? (
+                          post.mediaType === 'video'
+                            ? (
+                              <TouchableOpacity style={styles.videoPlaceholder}
+                                onPress={() => Alert.alert('🎬 Video', 'Video player coming soon!')}>
+                                <Text style={styles.videoPlayIcon}>▶️</Text>
+                                <Text style={styles.videoPlayText}>Tap to play video</Text>
+                              </TouchableOpacity>
+                            ) : (
+                              <TouchableOpacity onPress={() => setSelectedPost(post)}>
+                                <Image source={{ uri: post.mediaUrl }}
+                                  style={styles.postMediaImage} resizeMode="cover" />
+                              </TouchableOpacity>
+                            )
+                        ) : null}
+                      </View>
+                    ))
+                }
+              </>
+            ) : (
+              <>
+                <Text style={styles.tabTitle}>⭕ Your Zones</Text>
+                <Text style={styles.tabSubtitle}>
+                  Join zones to see posts from your community!
+                </Text>
+                {ALL_ZONES.map(zone => {
+                  const isJoined = joinedZones.includes(zone.id);
+                  return (
+                    <View key={zone.id}
+                      style={[styles.zoneCard, isJoined && styles.zoneCardActive]}>
+                      <TouchableOpacity
+                        style={styles.zoneCardLeft}
+                        onPress={() => handleOpenZone(zone.id, zone.name)}>
+                        <View style={styles.zoneCardIcon}>
+                          <Text style={styles.zoneCardEmoji}>{zone.emoji}</Text>
+                        </View>
+                        <View style={styles.zoneCardInfo}>
+                          <Text style={styles.zoneCardName}>{zone.name}</Text>
+                          <Text style={styles.zoneCardMembers}>
+                            {isJoined ? '✓ Member · Tap to view posts' : 'Tap to view posts'}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.zoneCardStatus, isJoined && styles.zoneCardStatusActive]}
+                        onPress={() => handleJoinLeaveZone(zone.id, zone.name)}>
+                        <Text style={[styles.zoneCardStatusText,
+                          isJoined && styles.zoneCardStatusTextActive]}>
+                          {isJoined ? '✓ Joined' : 'Join'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </>
+            )}
+          </View>
+        )}
+
+        {/* ═══════════════ MARKET TAB ═══════════════ */}
+        {activeTab === 'MARKET' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabTitle}>🛍️ Pivvo Market</Text>
+            <Text style={styles.tabSubtitle}>
+              Buy and sell within the Pivvo community!
+            </Text>
+
+            <TouchableOpacity style={styles.listItemBtn}
+              onPress={() => setShowListingBox(!showListingBox)}>
+              <Text style={styles.listItemBtnText}>
+                {showListingBox ? '✕ Cancel Listing' : '+ List Something for Sale'}
+              </Text>
+            </TouchableOpacity>
+
+            {showListingBox && (
+              <View style={styles.listingBox}>
+                <Text style={styles.postBoxTitle}>📦 Create a Listing</Text>
+
+                <TextInput style={styles.listingInput}
+                  placeholder="Title (e.g. iPhone 13 Pro 256GB)"
+                  placeholderTextColor="#999"
+                  value={listingTitle}
+                  onChangeText={setListingTitle} />
+
+                <TextInput style={styles.listingInput}
+                  placeholder="Price (e.g. KSh 45,000)"
+                  placeholderTextColor="#999"
+                  value={listingPrice}
+                  onChangeText={setListingPrice}
+                  keyboardType="default" />
+
+                <TextInput style={[styles.listingInput, { minHeight: 70 }]}
+                  placeholder="Description — condition, details, contact preference..."
+                  placeholderTextColor="#999"
+                  value={listingDesc}
+                  onChangeText={setListingDesc}
+                  multiline />
+
+                <Text style={styles.moodLabel}>Category:</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.zoneRow}>
+                    {MARKET_CATEGORIES.map(cat => (
+                      <TouchableOpacity key={cat.id}
+                        style={[styles.zoneChip, listingCat === cat.id && styles.zoneChipActive]}
+                        onPress={() => setListingCat(cat.id)}>
+                        <Text style={[styles.zoneChipText,
+                          listingCat === cat.id && styles.zoneChipTextActive]}>
+                          {cat.emoji} {cat.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+
+                <TouchableOpacity
+                  style={[styles.mediaBtn, listingMedia && styles.mediaBtnSelected]}
+                  onPress={() => handlePickMedia(setListingMedia)}>
+                  <Text style={styles.mediaBtnIcon}>{listingMedia ? '✅' : '📷'}</Text>
+                  <Text style={styles.mediaBtnText}>
+                    {listingMedia ? 'Photo Selected (Cloudinary)' : 'Add Product Photo'}
+                  </Text>
+                </TouchableOpacity>
+
+                {listingMedia && (
+                  <View style={[styles.mediaPreview, { marginTop: 10 }]}>
+                    <Image source={{ uri: listingMedia.uri }}
+                      style={styles.mediaPreviewImage} resizeMode="cover" />
+                    <TouchableOpacity style={styles.mediaPreviewRemove}
+                      onPress={() => setListingMedia(null)}>
+                      <Text style={styles.mediaPreviewRemoveText}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                <View style={styles.postBoxActions}>
+                  <TouchableOpacity style={styles.cancelBtn}
+                    onPress={() => setShowListingBox(false)}>
+                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.pulseBtn, { backgroundColor: '#FF4458' },
+                      listingPosting && { opacity: 0.7 }]}
+                    onPress={handleCreateListing}
+                    disabled={listingPosting}>
+                    {listingPosting
+                      ? <ActivityIndicator color="#fff" size="small" />
+                      : <Text style={styles.pulseBtnText}>🛍️ List Item</Text>}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}
+              style={{ marginBottom: 12 }}>
+              <View style={styles.zoneRow}>
+                <TouchableOpacity
+                  style={[styles.zoneChip, marketCategory === null && styles.zoneChipActive]}
+                  onPress={() => { setMarketCategory(null); fetchMarketListings(null); }}>
+                  <Text style={[styles.zoneChipText,
+                    marketCategory === null && styles.zoneChipTextActive]}>
+                    All
+                  </Text>
+                </TouchableOpacity>
+                {MARKET_CATEGORIES.map(cat => (
+                  <TouchableOpacity key={cat.id}
+                    style={[styles.zoneChip, marketCategory === cat.id && styles.zoneChipActive]}
+                    onPress={() => { setMarketCategory(cat.id); fetchMarketListings(cat.id); }}>
+                    <Text style={[styles.zoneChipText,
+                      marketCategory === cat.id && styles.zoneChipTextActive]}>
+                      {cat.emoji} {cat.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
+
+            {marketLoading
+              ? <ActivityIndicator color="#FF4458" size="large" />
+              : marketListings.length === 0
+                ? <Text style={styles.emptyText}>No listings yet. Be the first to sell!</Text>
+                : marketListings.map(listing => (
+                  <View key={listing.id} style={styles.marketCard}>
+                    {listing.mediaUrl ? (
+                      <Image source={{ uri: listing.mediaUrl }}
+                        style={styles.marketCardImage} resizeMode="cover" />
+                    ) : (
+                      <View style={styles.marketCardImagePlaceholder}>
+                        <Text style={{ fontSize: 48 }}>
+                          {MARKET_CATEGORIES.find(c => c.id === listing.category)?.emoji || '🛍️'}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={styles.marketCardInfo}>
+                      <Text style={styles.marketCardTitle}>{listing.title}</Text>
+                      <Text style={styles.marketCardPrice}>{listing.price}</Text>
+                      {listing.description
+                        ? <Text style={styles.marketCardDesc} numberOfLines={2}>
+                            {listing.description}
+                          </Text>
+                        : null}
+                      <View style={styles.marketCardFooter}>
+                        <Text style={styles.marketCardSeller}>By {listing.sellerName}</Text>
+                        {listing.sellerId === user?.uid ? (
+                          <TouchableOpacity style={styles.deleteListingBtn}
+                            onPress={() => handleDeleteListing(listing.id)}>
+                            <Text style={styles.deleteListingBtnText}>🗑️ Delete</Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <TouchableOpacity style={styles.contactBtn}
+                            onPress={() => handleContactSeller(listing)}>
+                            <Text style={styles.contactBtnText}>💬 Contact</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+                ))
+            }
+          </View>
+        )}
+
+        {/* ═══════════════ EXPLORE TAB ═══════════════ */}
+        {activeTab === 'EXPLORE' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabTitle}>🔍 Explore Pivvo</Text>
+
+            <View style={styles.searchBarContainer}>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search people, posts, #hashtags..."
+                placeholderTextColor="#999"
+                value={searchQuery}
+                onChangeText={handleSearch}
+                returnKeyType="search"
+                clearButtonMode="while-editing"
+              />
+              {searching && (
+                <ActivityIndicator color="#FF4458" size="small" style={{ marginRight: 12 }} />
+              )}
+            </View>
+
+            {searchQuery.length > 0 ? (
+              <>
+                {searchResults.users.length > 0 && (
+                  <>
+                    <Text style={styles.discoverTitle}>👤 People</Text>
+                    {searchResults.users.map((u: any) => (
+                      <View key={u.id} style={styles.creatorCard}>
+                        <View style={styles.creatorAvatar}>
+                          <Text style={styles.creatorAvatarText}>
+                            {(u.displayName || u.username || '?')[0].toUpperCase()}
+                          </Text>
+                        </View>
+                        <View style={styles.creatorInfo}>
+                          <Text style={styles.creatorName}>{u.displayName || u.username}</Text>
+                          <Text style={styles.creatorFollowers}>@{u.username || u.id}</Text>
+                        </View>
+                        <TouchableOpacity style={styles.orbitCreatorBtn}
+                          onPress={() => handleOrbit(u.id, u.displayName || u.username)}>
+                          <Text style={styles.orbitCreatorBtnText}>
+                            {orbitMap[u.id] ? '🌍 Orbiting' : '+ Orbit'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </>
+                )}
+
+                {searchResults.posts.length > 0 && (
+                  <>
+                    <Text style={styles.discoverTitle}>⚡ Posts</Text>
+                    {searchResults.posts.map((post: any) => (
+                      <View key={post.id}
+                        style={[styles.pulseCard, { borderLeftColor: '#FF4458' }]}>
+                        <View style={styles.cardHeader}>
+                          <View style={styles.cardAvatar}>
+                            <Text style={styles.cardAvatarText}>{post.avatar || '?'}</Text>
+                          </View>
+                          <View style={styles.cardMeta}>
+                            <Text style={styles.cardName}>{post.displayName}</Text>
+                            <Text style={styles.cardUsername}>@{post.username} · {post.time}</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.cardContent}>{post.content}</Text>
+                        {post.mediaUrl && post.mediaType === 'image' && (
+                          <TouchableOpacity onPress={() => setSelectedPost(post)}>
+                            <Image source={{ uri: post.mediaUrl }}
+                              style={styles.postMediaImage} resizeMode="cover" />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                  </>
+                )}
+
+                {searchResults.users.length === 0 && searchResults.posts.length === 0 && !searching && (
+                  <Text style={styles.emptyText}>No results for "{searchQuery}"</Text>
+                )}
+              </>
+            ) : (
+              <>
+                <Text style={styles.discoverTitle}>⚡ Trending</Text>
+                {trendingTags.map(({ tag, count }) => (
+                  <TouchableOpacity key={tag} style={styles.trendingItem}
+                    onPress={() => handleTagPress(tag)}>
+                    <Text style={styles.trendingTag}>{tag}</Text>
+                    <Text style={styles.trendingCount}>{count} pulses</Text>
+                  </TouchableOpacity>
+                ))}
+
+                <Text style={styles.discoverTitle}>🌟 People to Orbit</Text>
+                {suggestedUsers.length === 0
+                  ? <Text style={styles.emptyText}>No suggested users yet.</Text>
+                  : suggestedUsers.map((u: any) => (
+                    <View key={u.id} style={styles.creatorCard}>
+                      <View style={styles.creatorAvatar}>
+                        <Text style={styles.creatorAvatarText}>
+                          {(u.displayName || u.username || '?')[0].toUpperCase()}
+                        </Text>
+                      </View>
+                      <View style={styles.creatorInfo}>
+                        <Text style={styles.creatorName}>{u.displayName || u.username || 'User'}</Text>
+                        <Text style={styles.creatorFollowers}>@{u.username || u.id}</Text>
+                      </View>
+                      <TouchableOpacity style={styles.orbitCreatorBtn}
+                        onPress={() => handleOrbit(u.id, u.displayName || u.username)}>
+                        <Text style={styles.orbitCreatorBtnText}>
+                          {orbitMap[u.id] ? '🌍 Orbiting' : '+ Orbit'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))
+                }
+              </>
+            )}
+          </View>
+        )}
+
+      </ScrollView>
+
+      {/* ── Bottom Nav ── */}
+      <View style={styles.bottomNav}>
+        {[
+          { icon: '⚡', label: 'Pulse', tab: 'PULSE' },
+          { icon: '⭕', label: 'Zones', tab: 'ZONES' },
+          { icon: '🛍️', label: 'Market', tab: 'MARKET' },
+          { icon: '🔍', label: 'Explore', tab: 'EXPLORE' },
+          { icon: '👤', label: 'Profile', tab: 'PROFILE' },
+        ].map(item => (
+          <TouchableOpacity key={item.label} style={styles.bottomNavItem}
+            onPress={() => {
+              if (item.tab === 'PROFILE') { router.push('/social-profile' as any); }
+              else { setActiveTab(item.tab); }
+            }}>
+            <Text style={[styles.bottomNavIcon,
+              activeTab === item.tab && styles.bottomNavIconActive]}>
+              {item.icon}
+            </Text>
+            <Text style={[styles.bottomNavLabel,
+              activeTab === item.tab && styles.bottomNavLabelActive]}>
+              {item.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+    </KeyboardAvoidingView>
   );
 }
- 
-
-
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
@@ -819,9 +1805,10 @@ const styles = StyleSheet.create({
   backBtn: { marginBottom: 12 },
   backBtnText: { color: '#FF4458', fontSize: 15, fontWeight: '600' },
 
-  // Header
+  // Header — rearranged: notifications+messages on left, logo centered, invite on right
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingTop: 50, paddingBottom: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  headerCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   logo: { fontSize: 26, fontWeight: 'bold', color: '#FF4458' },
   pulseIndicator: { backgroundColor: '#FF4458', borderRadius: 10, paddingVertical: 2, paddingHorizontal: 8 },
   pulseText: { color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
@@ -839,23 +1826,26 @@ const styles = StyleSheet.create({
   tabLabel: { fontSize: 10, color: '#888', fontWeight: '600', marginTop: 2 },
   tabLabelActive: { color: '#FF4458' },
 
-  // Stories
-  storiesSection: { backgroundColor: '#fff', paddingVertical: 12, paddingLeft: 16, borderBottomWidth: 1, borderBottomColor: '#f0f0f0', marginBottom: 8 },
+  // Stories — below create bar, with label
+  storiesSection: { backgroundColor: '#fff', paddingTop: 10, paddingBottom: 12, paddingLeft: 16, borderBottomWidth: 1, borderBottomColor: '#f0f0f0', marginBottom: 8 },
+  storiesSectionLabel: { fontSize: 13, fontWeight: '700', color: '#FF4458', marginBottom: 8 },
   storyItem: { alignItems: 'center', marginRight: 16, width: 68 },
   storyRing: { width: 64, height: 64, borderRadius: 32, borderWidth: 3, borderColor: '#ddd', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   storyRingNew: { borderColor: '#FF4458' },
   storyAvatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center' },
   storyAvatarText: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
   storyUsername: { fontSize: 10, color: '#333', fontWeight: '500', textAlign: 'center' },
+  storyDeleteBtn: { marginTop: 2 },
+  storyDeleteBtnText: { fontSize: 13 },
 
-  // Create Bar
-  createBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 12, gap: 10, marginBottom: 8, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
+  // Create Bar — Spark button instead of separate Post button
+  createBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 12, gap: 10, marginBottom: 0, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
   createAvatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center' },
   createAvatarText: { fontSize: 18, fontWeight: 'bold', color: '#fff' },
   createInput: { flex: 1, height: 40, borderRadius: 20, backgroundColor: '#f5f5f5', paddingHorizontal: 14, justifyContent: 'center' },
   createPlaceholder: { fontSize: 14, color: '#999' },
-  createBtn: { backgroundColor: '#FF4458', borderRadius: 20, paddingVertical: 8, paddingHorizontal: 16 },
-  createBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  sparkBtn: { backgroundColor: '#FF8C00', borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 },
+  sparkBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
 
   // Post / Story Box
   postBox: { padding: 16, marginHorizontal: 12, marginBottom: 12, borderRadius: 20, borderWidth: 1, borderColor: '#FFD0D0' },
@@ -914,9 +1904,13 @@ const styles = StyleSheet.create({
   orbitBtn: { borderWidth: 1, borderColor: '#FF4458', borderRadius: 20, paddingVertical: 4, paddingHorizontal: 10 },
   orbitBtnActive: { backgroundColor: '#FFF0F0' },
   orbitBtnText: { fontSize: 11, color: '#FF4458', fontWeight: '700' },
+  deletePostBtn: { paddingHorizontal: 8, paddingVertical: 4 },
+  deletePostBtnText: { fontSize: 18 },
   cardContent: { fontSize: 15, color: '#333', lineHeight: 24, marginBottom: 12 },
-  postMediaContainer: { marginBottom: 12, borderRadius: 12, overflow: 'hidden' },
+  postMediaContainer: { marginBottom: 12, borderRadius: 12, overflow: 'hidden', position: 'relative' },
   postMediaImage: { width: '100%', height: 220, borderRadius: 12 },
+  expandHint: { position: 'absolute', bottom: 8, right: 8, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 10, paddingVertical: 3, paddingHorizontal: 8 },
+  expandHintText: { color: '#fff', fontSize: 11, fontWeight: '600' },
   videoPlaceholder: { height: 180, backgroundColor: '#1a1a2e', borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   videoPlayIcon: { fontSize: 48, marginBottom: 8 },
   videoPlayText: { color: '#fff', fontSize: 14, fontWeight: '600' },
@@ -929,7 +1923,7 @@ const styles = StyleSheet.create({
   cardActions: { flexDirection: 'row', justifyContent: 'space-between' },
   actionBtn: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 8 },
   actionBtnActive: { backgroundColor: '#FFF0F0' },
-  actionBtnText: { fontSize: 13, color: '#555', fontWeight: '600' },
+  actionBtnText: { fontSize: 12, color: '#555', fontWeight: '600' },
   vibePanel: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#f5f5f5' },
   vibePanelBtn: { alignItems: 'center', backgroundColor: '#f5f5f5', borderRadius: 12, padding: 10, width: '30%', borderWidth: 1, borderColor: '#eee' },
   vibePanelEmoji: { fontSize: 26, marginBottom: 4 },
@@ -1012,4 +2006,4 @@ const styles = StyleSheet.create({
   bottomNavIconActive: { transform: [{ scale: 1.1 }] },
   bottomNavLabel: { fontSize: 10, color: '#888', fontWeight: '600' },
   bottomNavLabelActive: { color: '#FF4458', fontWeight: '700' },
-});}
+});

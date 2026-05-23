@@ -3,6 +3,10 @@
     "name": "pivvo",
     "slug": "pivvo",
     "version": "1.0.0",
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
     "extra": {
       "eas": {
         "projectId": "c7048ea1-fce6-45af-89b9-36173d2550be"
