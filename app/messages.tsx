@@ -30,16 +30,7 @@ import {
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
-// Zegocloud only works on native (iOS/Android), not web
-let ZegoUIKitPrebuiltCallModule: any = null;
-let ONE_ON_ONE_VIDEO_CALL_CONFIG: any = {};
-let ONE_ON_ONE_VOICE_CALL_CONFIG: any = {};
-if (Platform.OS !== 'web') {
-  const zego = require('@zegocloud/zego-uikit-prebuilt-call-rn');
-  ZegoUIKitPrebuiltCallModule = zego.default;
-  ONE_ON_ONE_VIDEO_CALL_CONFIG = zego.ONE_ON_ONE_VIDEO_CALL_CONFIG;
-  ONE_ON_ONE_VOICE_CALL_CONFIG = zego.ONE_ON_ONE_VOICE_CALL_CONFIG;
-}
+import ZegoCall from './ZegoCall';
 
 const VIBE_REACTIONS = ['🔥', '💫', '😍', '💪', '🎯', '🌟', '😂', '❤️'];
 
@@ -51,7 +42,6 @@ export default function Messages() {
   const user = auth.currentUser;
   const scrollRef = useRef<ScrollView>(null);
 
-  // ── State ──────────────────────────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState<'dating' | 'social'>('dating');
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeChat, setActiveChat] = useState<any>(null);
@@ -65,30 +55,21 @@ export default function Messages() {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [unreadDating, setUnreadDating] = useState(0);
   const [unreadSocial, setUnreadSocial] = useState(0);
-
-  // Call state
   const [activeCall, setActiveCall] = useState<{ type: 'voice' | 'video'; roomId: string } | null>(null);
-
-  // New chat modal
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [newChatUsername, setNewChatUsername] = useState('');
   const [newChatLoading, setNewChatLoading] = useState(false);
 
-  // ── Load Conversations ─────────────────────────────────────────────────────
-
   useEffect(() => {
     if (!user) return;
-
     const q = query(
       collection(firestore, 'conversations'),
       where('participants', 'array-contains', user.uid),
       orderBy('lastMessageTime', 'desc')
     );
-
     const unsub = onSnapshot(q, (snap) => {
       const convos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setConversations(convos);
-
       let dating = 0;
       let social = 0;
       convos.forEach((c: any) => {
@@ -100,45 +81,32 @@ export default function Messages() {
       setUnreadSocial(social);
       setLoading(false);
     });
-
     return unsub;
   }, [user?.uid]);
 
-  // ── Load Messages for Active Chat ──────────────────────────────────────────
-
   useEffect(() => {
     if (!activeChat || !user) return;
-
     const q = query(
       collection(firestore, 'messages'),
       where('conversationId', '==', activeChat.id),
       orderBy('timestamp', 'asc'),
       limit(100)
     );
-
     const unsub = onSnapshot(q, async (snap) => {
       const msgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setMessages(msgs);
-
       const unreadMsgs = snap.docs.filter(
         d => d.data().senderId !== user.uid && !d.data().read
       );
       for (const msgDoc of unreadMsgs) {
         await updateDoc(msgDoc.ref, { read: true });
       }
-
       const convoRef = doc(firestore, 'conversations', activeChat.id);
-      await updateDoc(convoRef, {
-        [`unreadCount.${user.uid}`]: 0,
-      });
-
+      await updateDoc(convoRef, { [`unreadCount.${user.uid}`]: 0 });
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
     });
-
     return unsub;
   }, [activeChat?.id]);
-
-  // ── Send Message ───────────────────────────────────────────────────────────
 
   const sendMessage = async (type = 'text', content?: string) => {
     const text = content || message;
@@ -146,10 +114,8 @@ export default function Messages() {
     setSending(true);
     setMessage('');
     setShowVibeCheck(false);
-
     try {
       const otherUserId = activeChat.participants.find((p: string) => p !== user.uid);
-
       await addDoc(collection(firestore, 'messages'), {
         conversationId: activeChat.id,
         senderId: user.uid,
@@ -159,14 +125,12 @@ export default function Messages() {
         timestamp: serverTimestamp(),
         read: false,
       });
-
       await updateDoc(doc(firestore, 'conversations', activeChat.id), {
         lastMessage: type === 'vibe' ? `Sent a vibe: ${text}` : text,
         lastMessageTime: serverTimestamp(),
         lastSenderId: user.uid,
         [`unreadCount.${otherUserId}`]: (activeChat.unreadCount?.[otherUserId] || 0) + 1,
       });
-
       await addDoc(collection(firestore, 'notifications'), {
         recipientId: otherUserId,
         senderId: user.uid,
@@ -184,22 +148,17 @@ export default function Messages() {
     }
   };
 
-  // ── Send Photo ─────────────────────────────────────────────────────────────
-
   const sendPhoto = async () => {
     if (!activeChat || !user) return;
     try {
       const media = await pickImage();
       if (!media) return;
       setPhotoUploading(true);
-
       const url = await uploadToCloudinary(
         media.uri,
         media.type === 'video' ? 'video' : 'image'
       );
-
       const otherUserId = activeChat.participants.find((p: string) => p !== user.uid);
-
       await addDoc(collection(firestore, 'messages'), {
         conversationId: activeChat.id,
         senderId: user.uid,
@@ -211,7 +170,6 @@ export default function Messages() {
         timestamp: serverTimestamp(),
         read: false,
       });
-
       await updateDoc(doc(firestore, 'conversations', activeChat.id), {
         lastMessage: '📷 Photo',
         lastMessageTime: serverTimestamp(),
@@ -226,27 +184,15 @@ export default function Messages() {
     }
   };
 
-  // ── Voice / Video Calls ────────────────────────────────────────────────────
-
   const handleVoiceCall = () => {
     if (!user || !activeChat) return;
-    if (Platform.OS === 'web') {
-      Alert.alert('📞 Voice Call', 'Voice calls are available on the Pivvo mobile app!');
-      return;
-    }
     setActiveCall({ type: 'voice', roomId: activeChat.id });
   };
 
   const handleVideoCall = () => {
     if (!user || !activeChat) return;
-    if (Platform.OS === 'web') {
-      Alert.alert('📹 Video Call', 'Video calls are available on the Pivvo mobile app!');
-      return;
-    }
     setActiveCall({ type: 'video', roomId: activeChat.id });
   };
-
-  // ── Start New Chat ─────────────────────────────────────────────────────────
 
   const handleStartNewChat = async () => {
     if (!user || !newChatUsername.trim()) return;
@@ -258,27 +204,22 @@ export default function Messages() {
           where('displayNameLower', '==', newChatUsername.toLowerCase().trim())
         )
       );
-
       if (snap.empty) {
         Alert.alert('User Not Found', `No user found with username "${newChatUsername}".\n\nMake sure you enter the exact display name.`);
         setNewChatLoading(false);
         return;
       }
-
       const targetUser = snap.docs[0];
       const targetId = targetUser.id;
       const targetName = targetUser.data().displayName || newChatUsername;
-
       if (targetId === user.uid) {
         Alert.alert('Hey!', "You can't message yourself 😄");
         setNewChatLoading(false);
         return;
       }
-
       const convoId = [user.uid, targetId].sort().join('_');
       const convoRef = doc(firestore, 'conversations', convoId);
       const convoSnap = await getDoc(convoRef);
-
       if (!convoSnap.exists()) {
         await setDoc(convoRef, {
           participants: [user.uid, targetId],
@@ -293,7 +234,6 @@ export default function Messages() {
           createdAt: serverTimestamp(),
         });
       }
-
       const freshSnap = await getDoc(convoRef);
       setActiveChat({ id: convoId, ...freshSnap.data() });
       setShowNewChatModal(false);
@@ -305,8 +245,6 @@ export default function Messages() {
       setNewChatLoading(false);
     }
   };
-
-  // ── Helpers ────────────────────────────────────────────────────────────────
 
   const getOtherName = (convo: any) => {
     if (!user) return 'Unknown';
@@ -346,22 +284,16 @@ export default function Messages() {
   // ── Active Call Screen ─────────────────────────────────────────────────────
 
   if (activeCall && user) {
-    const ZegoCall = ZegoUIKitPrebuiltCallModule as any;
-    const callConfig = activeCall.type === 'video'
-      ? { ...ONE_ON_ONE_VIDEO_CALL_CONFIG, onHangUp: () => setActiveCall(null) }
-      : { ...ONE_ON_ONE_VOICE_CALL_CONFIG, onHangUp: () => setActiveCall(null) };
-
     return (
-      <View style={{ flex: 1 }}>
-        <ZegoCall
-          appID={ZEGO_APP_ID}
-          appSign={ZEGO_APP_SIGN}
-          userID={user.uid}
-          userName={user.displayName || 'User'}
-          callID={activeCall.roomId}
-          config={callConfig}
-        />
-      </View>
+      <ZegoCall
+        appID={ZEGO_APP_ID}
+        appSign={ZEGO_APP_SIGN}
+        userID={user.uid}
+        userName={user.displayName || 'User'}
+        callID={activeCall.roomId}
+        type={activeCall.type}
+        onHangUp={() => setActiveCall(null)}
+      />
     );
   }
 
@@ -475,7 +407,6 @@ export default function Messages() {
             onPress={() => setShowVibeCheck(!showVibeCheck)}>
             <Text style={styles.vibeBtnText}>✨</Text>
           </TouchableOpacity>
-
           <TextInput
             style={styles.messageInput}
             placeholder="Type a message..."
@@ -484,7 +415,6 @@ export default function Messages() {
             onChangeText={setMessage}
             multiline
           />
-
           {message.trim() ? (
             <TouchableOpacity
               style={[styles.sendBtn, sending && { opacity: 0.7 }]}
@@ -510,7 +440,6 @@ export default function Messages() {
   return (
     <View style={styles.container}>
 
-      {/* New Chat Modal */}
       {showNewChatModal && (
         <View style={[styles.modalOverlay, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }]}>
           <View style={styles.modalBox}>
@@ -543,7 +472,6 @@ export default function Messages() {
         </View>
       )}
 
-      {/* Header */}
       <View style={styles.header}>
         {showNewChatModal ? (
           <>
@@ -581,7 +509,6 @@ export default function Messages() {
         )}
       </View>
 
-      {/* Mode Tabs */}
       <View style={styles.modeTabs}>
         <TouchableOpacity
           style={[styles.modeTab, activeTab === 'dating' && styles.modeTabActive]}
@@ -609,7 +536,6 @@ export default function Messages() {
         </TouchableOpacity>
       </View>
 
-      {/* Search */}
       <View style={styles.searchContainer}>
         <TextInput
           style={styles.searchInput}
@@ -624,7 +550,6 @@ export default function Messages() {
         <ActivityIndicator color="#FF4458" size="large" style={{ marginTop: 40 }} />
       ) : (
         <ScrollView showsVerticalScrollIndicator={false}>
-
           {onlineConvos.length > 0 && (
             <>
               <Text style={styles.sectionTitle}>🟢 Online Now</Text>
@@ -704,12 +629,8 @@ export default function Messages() {
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFF0F0' },
-
-  // Modal
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   modalBox: { backgroundColor: '#fff', borderRadius: 20, padding: 24, width: '100%' },
   modalTitle: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 8 },
@@ -720,12 +641,10 @@ const styles = StyleSheet.create({
   modalCancelBtnText: { fontSize: 15, color: '#666', fontWeight: '600' },
   modalConfirmBtn: { flex: 1, height: 48, borderRadius: 12, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center' },
   modalConfirmBtnText: { fontSize: 15, color: '#fff', fontWeight: '700' },
-
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingTop: 50, paddingBottom: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#FFE0E0' },
   backText: { fontSize: 16, color: '#FF4458', fontWeight: '600' },
   headerTitle: { fontSize: 20, fontWeight: 'bold', color: '#333' },
   newMsgBtn: { fontSize: 22 },
-
   modeTabs: { flexDirection: 'row', backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#FFE0E0' },
   modeTab: { flex: 1, paddingVertical: 12, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8 },
   modeTabActive: { borderBottomWidth: 3, borderBottomColor: '#FF4458' },
@@ -733,10 +652,8 @@ const styles = StyleSheet.create({
   modeTabTextActive: { color: '#FF4458' },
   tabBadge: { backgroundColor: '#FF4458', borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2 },
   tabBadgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
-
   searchContainer: { backgroundColor: '#fff', paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#FFE0E0' },
   searchInput: { height: 40, backgroundColor: '#FFF0F0', borderRadius: 20, paddingHorizontal: 16, fontSize: 15, color: '#333' },
-
   sectionTitle: { fontSize: 14, fontWeight: '700', color: '#888', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
   onlineRow: { paddingHorizontal: 16, paddingBottom: 8 },
   onlineItem: { alignItems: 'center', marginRight: 16 },
@@ -744,7 +661,6 @@ const styles = StyleSheet.create({
   onlineAvatarText: { fontSize: 24, fontWeight: 'bold', color: '#fff' },
   onlineDotLarge: { position: 'absolute', bottom: 0, right: 0, width: 16, height: 16, borderRadius: 8, backgroundColor: '#00cc44', borderWidth: 2, borderColor: '#fff' },
   onlineName: { fontSize: 12, color: '#333', fontWeight: '500' },
-
   matchCard: { flexDirection: 'row', alignItems: 'center', padding: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#FFE0E0', gap: 12 },
   matchAvatarContainer: { position: 'relative' },
   matchAvatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center' },
@@ -759,15 +675,12 @@ const styles = StyleSheet.create({
   matchLastMsgUnread: { color: '#333', fontWeight: '600' },
   unreadBadge: { backgroundColor: '#FF4458', borderRadius: 10, minWidth: 20, height: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   unreadText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-
   emptyState: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 64, marginBottom: 16 },
   emptyTitle: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 8 },
   emptySubtitle: { fontSize: 15, color: '#888', textAlign: 'center', marginBottom: 20 },
   newChatBtn: { backgroundColor: '#FF4458', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 24 },
   newChatBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
-
-  // Chat view
   chatHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 50, paddingBottom: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#FFE0E0', gap: 12 },
   chatHeaderInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   chatAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FF4458', alignItems: 'center', justifyContent: 'center' },
@@ -777,7 +690,6 @@ const styles = StyleSheet.create({
   chatHeaderActions: { flexDirection: 'row', gap: 8 },
   chatActionBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFF0F0', alignItems: 'center', justifyContent: 'center' },
   chatActionIcon: { fontSize: 20 },
-
   chatMessages: { flex: 1, backgroundColor: '#FFF8F8' },
   noMessagesText: { textAlign: 'center', color: '#999', fontSize: 14, marginTop: 40 },
   messageBubble: { maxWidth: '75%', padding: 12, borderRadius: 16, marginBottom: 8 },
@@ -792,13 +704,11 @@ const styles = StyleSheet.create({
   myMessageTime: { color: 'rgba(255,255,255,0.7)' },
   readReceipt: { fontSize: 11, color: 'rgba(255,255,255,0.7)', fontWeight: '700' },
   typingIndicator: { fontSize: 18, color: '#999', letterSpacing: 4 },
-
   vibeCheckPanel: { backgroundColor: '#fff', padding: 16, borderTopWidth: 1, borderTopColor: '#FFE0E0' },
   vibeCheckTitle: { fontSize: 14, fontWeight: '700', color: '#333', marginBottom: 12 },
   vibeCheckRow: { flexDirection: 'row', justifyContent: 'space-around' },
   vibeCheckBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFF0F0', alignItems: 'center', justifyContent: 'center' },
   vibeCheckEmoji: { fontSize: 24 },
-
   inputRow: { flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#FFE0E0', gap: 8 },
   vibeBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFF0F0', alignItems: 'center', justifyContent: 'center' },
   vibeBtnText: { fontSize: 20 },
