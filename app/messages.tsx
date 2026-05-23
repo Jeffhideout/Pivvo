@@ -1,4 +1,3 @@
-import ZegoUIKitPrebuiltCallModule, { ONE_ON_ONE_VIDEO_CALL_CONFIG, ONE_ON_ONE_VOICE_CALL_CONFIG } from '@zegocloud/zego-uikit-prebuilt-call-rn';
 import { useRouter } from 'expo-router';
 import {
   addDoc,
@@ -31,6 +30,16 @@ import {
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
+// Zegocloud only works on native (iOS/Android), not web
+let ZegoUIKitPrebuiltCallModule: any = null;
+let ONE_ON_ONE_VIDEO_CALL_CONFIG: any = {};
+let ONE_ON_ONE_VOICE_CALL_CONFIG: any = {};
+if (Platform.OS !== 'web') {
+  const zego = require('@zegocloud/zego-uikit-prebuilt-call-rn');
+  ZegoUIKitPrebuiltCallModule = zego.default;
+  ONE_ON_ONE_VIDEO_CALL_CONFIG = zego.ONE_ON_ONE_VIDEO_CALL_CONFIG;
+  ONE_ON_ONE_VOICE_CALL_CONFIG = zego.ONE_ON_ONE_VOICE_CALL_CONFIG;
+}
 
 const VIBE_REACTIONS = ['🔥', '💫', '😍', '💪', '🎯', '🌟', '😂', '❤️'];
 
@@ -221,14 +230,20 @@ export default function Messages() {
 
   const handleVoiceCall = () => {
     if (!user || !activeChat) return;
-    const roomId = activeChat.id;
-    setActiveCall({ type: 'voice', roomId });
+    if (Platform.OS === 'web') {
+      Alert.alert('📞 Voice Call', 'Voice calls are available on the Pivvo mobile app!');
+      return;
+    }
+    setActiveCall({ type: 'voice', roomId: activeChat.id });
   };
 
   const handleVideoCall = () => {
     if (!user || !activeChat) return;
-    const roomId = activeChat.id;
-    setActiveCall({ type: 'video', roomId });
+    if (Platform.OS === 'web') {
+      Alert.alert('📹 Video Call', 'Video calls are available on the Pivvo mobile app!');
+      return;
+    }
+    setActiveCall({ type: 'video', roomId: activeChat.id });
   };
 
   // ── Start New Chat ─────────────────────────────────────────────────────────
