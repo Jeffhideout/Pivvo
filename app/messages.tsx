@@ -1,3 +1,4 @@
+import ZegoUIKitPrebuiltCallModule, { ONE_ON_ONE_VIDEO_CALL_CONFIG, ONE_ON_ONE_VOICE_CALL_CONFIG } from '@zegocloud/zego-uikit-prebuilt-call-rn';
 import { useRouter } from 'expo-router';
 import {
   addDoc,
@@ -33,6 +34,9 @@ import { pickImage, uploadToCloudinary } from '../imageUpload';
 
 const VIBE_REACTIONS = ['🔥', '💫', '😍', '💪', '🎯', '🌟', '😂', '❤️'];
 
+const ZEGO_APP_ID = 1313413368;
+const ZEGO_APP_SIGN = '90181d9509de589a5e3582a5ea4deb7c48a3dd08da1ac08ae9cf2180b1323175';
+
 export default function Messages() {
   const router = useRouter();
   const user = auth.currentUser;
@@ -52,6 +56,9 @@ export default function Messages() {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [unreadDating, setUnreadDating] = useState(0);
   const [unreadSocial, setUnreadSocial] = useState(0);
+
+  // Call state
+  const [activeCall, setActiveCall] = useState<{ type: 'voice' | 'video'; roomId: string } | null>(null);
 
   // New chat modal
   const [showNewChatModal, setShowNewChatModal] = useState(false);
@@ -210,13 +217,26 @@ export default function Messages() {
     }
   };
 
+  // ── Voice / Video Calls ────────────────────────────────────────────────────
+
+  const handleVoiceCall = () => {
+    if (!user || !activeChat) return;
+    const roomId = activeChat.id;
+    setActiveCall({ type: 'voice', roomId });
+  };
+
+  const handleVideoCall = () => {
+    if (!user || !activeChat) return;
+    const roomId = activeChat.id;
+    setActiveCall({ type: 'video', roomId });
+  };
+
   // ── Start New Chat ─────────────────────────────────────────────────────────
 
   const handleStartNewChat = async () => {
     if (!user || !newChatUsername.trim()) return;
     setNewChatLoading(true);
     try {
-      // Search by displayNameLower
       const snap = await getDocs(
         query(
           collection(firestore, 'users'),
@@ -308,6 +328,28 @@ export default function Messages() {
     return `${Math.floor(diff / 86400000)}d`;
   };
 
+  // ── Active Call Screen ─────────────────────────────────────────────────────
+
+  if (activeCall && user) {
+    const ZegoCall = ZegoUIKitPrebuiltCallModule as any;
+    const callConfig = activeCall.type === 'video'
+      ? { ...ONE_ON_ONE_VIDEO_CALL_CONFIG, onHangUp: () => setActiveCall(null) }
+      : { ...ONE_ON_ONE_VOICE_CALL_CONFIG, onHangUp: () => setActiveCall(null) };
+
+    return (
+      <View style={{ flex: 1 }}>
+        <ZegoCall
+          appID={ZEGO_APP_ID}
+          appSign={ZEGO_APP_SIGN}
+          userID={user.uid}
+          userName={user.displayName || 'User'}
+          callID={activeCall.roomId}
+          config={callConfig}
+        />
+      </View>
+    );
+  }
+
   // ── Chat View ──────────────────────────────────────────────────────────────
 
   if (activeChat) {
@@ -332,12 +374,10 @@ export default function Messages() {
             </View>
           </View>
           <View style={styles.chatHeaderActions}>
-            <TouchableOpacity style={styles.chatActionBtn}
-              onPress={() => Alert.alert('📞 Voice Call', 'Calls coming soon!')}>
+            <TouchableOpacity style={styles.chatActionBtn} onPress={handleVoiceCall}>
               <Text style={styles.chatActionIcon}>📞</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.chatActionBtn}
-              onPress={() => Alert.alert('📹 Video Call', 'Video calls coming soon!')}>
+            <TouchableOpacity style={styles.chatActionBtn} onPress={handleVideoCall}>
               <Text style={styles.chatActionIcon}>📹</Text>
             </TouchableOpacity>
           </View>
@@ -456,8 +496,8 @@ export default function Messages() {
     <View style={styles.container}>
 
       {/* New Chat Modal */}
-{showNewChatModal && (
-  <View style={[styles.modalOverlay, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }]}>
+      {showNewChatModal && (
+        <View style={[styles.modalOverlay, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }]}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>💬 New Message</Text>
             <Text style={styles.modalSubtitle}>Enter the display name of the person you want to message</Text>
@@ -486,45 +526,45 @@ export default function Messages() {
             </View>
           </View>
         </View>
-)}
+      )}
 
       {/* Header */}
-<View style={styles.header}>
-  {showNewChatModal ? (
-    <>
-      <TextInput
-        style={{ flex: 1, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 20, paddingHorizontal: 16, height: 40, fontSize: 15, color: '#333', backgroundColor: '#fff' }}
-        placeholder="Enter display name..."
-        placeholderTextColor="#999"
-        value={newChatUsername}
-        onChangeText={setNewChatUsername}
-        autoFocus
-      />
-      <TouchableOpacity
-        style={{ marginLeft: 8, backgroundColor: '#FF4458', borderRadius: 20, paddingHorizontal: 16, height: 40, alignItems: 'center', justifyContent: 'center' }}
-        onPress={handleStartNewChat}>
-        {newChatLoading
-          ? <ActivityIndicator color="#fff" size="small" />
-          : <Text style={{ color: '#fff', fontWeight: '700' }}>Go</Text>}
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={{ marginLeft: 8 }}
-        onPress={() => { setShowNewChatModal(false); setNewChatUsername(''); }}>
-        <Text style={{ fontSize: 20, color: '#888' }}>✕</Text>
-      </TouchableOpacity>
-    </>
-  ) : (
-    <>
-      <TouchableOpacity onPress={() => router.push('/home' as any)}>
-        <Text style={styles.backText}>← Home</Text>
-      </TouchableOpacity>
-      <Text style={styles.headerTitle}>💬 Messages</Text>
-      <TouchableOpacity onPress={() => setShowNewChatModal(true)}>
-        <Text style={styles.newMsgBtn}>✏️</Text>
-      </TouchableOpacity>
-    </>
-  )}
-</View>
+      <View style={styles.header}>
+        {showNewChatModal ? (
+          <>
+            <TextInput
+              style={{ flex: 1, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 20, paddingHorizontal: 16, height: 40, fontSize: 15, color: '#333', backgroundColor: '#fff' }}
+              placeholder="Enter display name..."
+              placeholderTextColor="#999"
+              value={newChatUsername}
+              onChangeText={setNewChatUsername}
+              autoFocus
+            />
+            <TouchableOpacity
+              style={{ marginLeft: 8, backgroundColor: '#FF4458', borderRadius: 20, paddingHorizontal: 16, height: 40, alignItems: 'center', justifyContent: 'center' }}
+              onPress={handleStartNewChat}>
+              {newChatLoading
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Text style={{ color: '#fff', fontWeight: '700' }}>Go</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ marginLeft: 8 }}
+              onPress={() => { setShowNewChatModal(false); setNewChatUsername(''); }}>
+              <Text style={{ fontSize: 20, color: '#888' }}>✕</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <>
+            <TouchableOpacity onPress={() => router.push('/home' as any)}>
+              <Text style={styles.backText}>← Home</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>💬 Messages</Text>
+            <TouchableOpacity onPress={() => setShowNewChatModal(true)}>
+              <Text style={styles.newMsgBtn}>✏️</Text>
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
 
       {/* Mode Tabs */}
       <View style={styles.modeTabs}>
