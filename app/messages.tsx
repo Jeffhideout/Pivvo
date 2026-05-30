@@ -32,7 +32,7 @@ import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
 
 const VIBE_REACTIONS = ['🔥', '💫', '😍', '💪', '🎯', '🌟', '😂', '❤️'];
-const DAILY_API_KEY = 'a1592c7c037085cd3e50a32d31eb676e97fea2d9332408dc3a12360ae601fed4';
+const BACKEND_URL = 'https://pivvo-backend.onrender.com';
 
 export default function Messages() {
   const router = useRouter();
@@ -190,29 +190,16 @@ export default function Messages() {
     try {
       // Create or get existing Daily.co room using conversation ID
       const roomName = `pivvo-${activeChat.id.slice(0, 20).replace(/[^a-zA-Z0-9-]/g, '-')}`;
-      const response = await fetch('https://api.daily.co/v1/rooms', {
+      const response = await fetch('https://pivvo-backend.onrender.com/api/calls/create-room', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${DAILY_API_KEY}`,
-        },
-        body: JSON.stringify({
-          name: roomName,
-          properties: {
-            exp: Math.floor(Date.now() / 1000) + 3600, // expires in 1 hour
-            enable_chat: false,
-            enable_knocking: false,
-            start_video_off: type === 'voice',
-            start_audio_off: false,
-          },
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomName, type }),
       });
 
       let roomData = await response.json();
 
-      // If room already exists, just use its URL
-      if (response.status === 409 || roomData.url) {
-        const roomUrl = roomData.url || `https://pivvo.daily.co/${roomName}`;
+      if (roomData.url) {
+        const roomUrl = roomData.url;
         setActiveCall({ type, url: roomUrl });
 
         // Notify the other user via Firestore
