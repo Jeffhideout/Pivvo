@@ -26,16 +26,13 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
-import ZegoCall from './ZegoCall';
 
 const VIBE_REACTIONS = ['🔥', '💫', '😍', '💪', '🎯', '🌟', '😂', '❤️'];
-
-const ZEGO_APP_ID = 1313413368;
-const ZEGO_APP_SIGN = '90181d9509de589a5e3582a5ea4deb7c48a3dd08da1ac08ae9cf2180b1323175';
+const DAILY_API_KEY = 'a1592c7c037085cd3e50a32d31eb676e97fea2d9332408dc3a12360ae601fed4';
 
 export default function Messages() {
   const router = useRouter();
@@ -55,7 +52,8 @@ export default function Messages() {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [unreadDating, setUnreadDating] = useState(0);
   const [unreadSocial, setUnreadSocial] = useState(0);
-  const [activeCall, setActiveCall] = useState<{ type: 'voice' | 'video'; roomId: string } | null>(null);
+  const [activeCall, setActiveCall] = useState<{ type: 'voice' | 'video'; url: string } | null>(null);
+  const [callLoading, setCallLoading] = useState(false);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [newChatUsername, setNewChatUsername] = useState('');
   const [newChatLoading, setNewChatLoading] = useState(false);
@@ -184,15 +182,66 @@ export default function Messages() {
     }
   };
 
-  const handleVoiceCall = () => {
+  // ── Daily.co Call Handler ──────────────────────────────────────────────────
+
+  const startCall = async (type: 'voice' | 'video') => {
     if (!user || !activeChat) return;
-    setActiveCall({ type: 'voice', roomId: activeChat.id });
+    setCallLoading(true);
+    try {
+      // Create or get existing Daily.co room using conversation ID
+      const roomName = `pivvo-${activeChat.id.slice(0, 20)}`;
+      const response = await fetch('https://api.daily.co/v1/rooms', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${DAILY_API_KEY}`,
+        },
+        body: JSON.stringify({
+          name: roomName,
+          properties: {
+            exp: Math.floor(Date.now() / 1000) + 3600, // expires in 1 hour
+            enable_chat: false,
+            enable_knocking: false,
+            start_video_off: type === 'voice',
+            start_audio_off: false,
+          },
+        }),
+      });
+
+      let roomData = await response.json();
+
+      // If room already exists, just use its URL
+      if (response.status === 409 || roomData.url) {
+        const roomUrl = roomData.url || `https://pivvo.daily.co/${roomName}`;
+        setActiveCall({ type, url: roomUrl });
+
+        // Notify the other user via Firestore
+        const otherUserId = activeChat.participants.find((p: string) => p !== user.uid);
+        await addDoc(collection(firestore, 'notifications'), {
+          recipientId: otherUserId,
+          senderId: user.uid,
+          senderName: user.displayName || 'Someone',
+          type: 'call',
+          message: `${user.displayName || 'Someone'} is calling you! ${type === 'video' ? '📹' : '📞'} Join: ${roomUrl}`,
+          read: false,
+          timestamp: serverTimestamp(),
+        });
+
+        // Also send as a message in chat
+        await sendMessage('text', `${type === 'video' ? '📹' : '📞'} Started a ${type} call. Join here: ${roomUrl}`);
+      } else {
+        Alert.alert('Error', 'Could not create call room. Please try again.');
+      }
+    } catch (e) {
+      console.error('startCall:', e);
+      Alert.alert('Error', 'Could not start call. Please check your connection.');
+    } finally {
+      setCallLoading(false);
+    }
   };
 
-  const handleVideoCall = () => {
-    if (!user || !activeChat) return;
-    setActiveCall({ type: 'video', roomId: activeChat.id });
-  };
+  const handleVoiceCall = () => startCall('voice');
+  const handleVideoCall = () => startCall('video');
 
   const handleStartNewChat = async () => {
     if (!user || !newChatUsername.trim()) return;
@@ -281,20 +330,37 @@ export default function Messages() {
     return `${Math.floor(diff / 86400000)}d`;
   };
 
-  // ── Active Call Screen ─────────────────────────────────────────────────────
+  // ── Active Call Screen (Web iframe) ───────────────────────────────────────
 
-  if (activeCall && user) {
-    return (
-      <ZegoCall
-        appID={ZEGO_APP_ID}
-        appSign={ZEGO_APP_SIGN}
-        userID={user.uid}
-        userName={user.displayName || 'User'}
-        callID={activeCall.roomId}
-        type={activeCall.type}
-        onHangUp={() => setActiveCall(null)}
-      />
-    );
+  if (activeCall) {
+    if (Platform.OS === 'web') {
+      return (
+        <View style={{ flex: 1, backgroundColor: '#000' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, paddingTop: 50, backgroundColor: '#1a1a1a' }}>
+            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>
+              {activeCall.type === 'video' ? '📹 Video Call' : '📞 Voice Call'}
+            </Text>
+            <TouchableOpacity
+              style={{ backgroundColor: '#FF4458', borderRadius: 20, paddingVertical: 8, paddingHorizontal: 16 }}
+              onPress={() => setActiveCall(null)}>
+              <Text style={{ color: '#fff', fontWeight: '700' }}>End Call</Text>
+            </TouchableOpacity>
+          </View>
+          <iframe
+            src={activeCall.url}
+            style={{ flex: 1, width: '100%', height: '100%', border: 'none' } as any}
+            allow="camera; microphone; fullscreen; speaker; display-capture"
+          />
+        </View>
+      );
+    } else {
+      // On native mobile, open in browser
+      if (typeof window !== 'undefined') {
+        window.open(activeCall.url, '_blank');
+      }
+      setActiveCall(null);
+      return null;
+    }
   }
 
   // ── Chat View ──────────────────────────────────────────────────────────────
@@ -321,11 +387,21 @@ export default function Messages() {
             </View>
           </View>
           <View style={styles.chatHeaderActions}>
-            <TouchableOpacity style={styles.chatActionBtn} onPress={handleVoiceCall}>
-              <Text style={styles.chatActionIcon}>📞</Text>
+            <TouchableOpacity
+              style={[styles.chatActionBtn, callLoading && { opacity: 0.5 }]}
+              onPress={handleVoiceCall}
+              disabled={callLoading}>
+              {callLoading
+                ? <ActivityIndicator color="#FF4458" size="small" />
+                : <Text style={styles.chatActionIcon}>📞</Text>}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.chatActionBtn} onPress={handleVideoCall}>
-              <Text style={styles.chatActionIcon}>📹</Text>
+            <TouchableOpacity
+              style={[styles.chatActionBtn, callLoading && { opacity: 0.5 }]}
+              onPress={handleVideoCall}
+              disabled={callLoading}>
+              {callLoading
+                ? <ActivityIndicator color="#FF4458" size="small" />
+                : <Text style={styles.chatActionIcon}>📹</Text>}
             </TouchableOpacity>
           </View>
         </View>
