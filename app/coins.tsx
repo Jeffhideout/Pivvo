@@ -162,7 +162,7 @@ export default function Coins() {
   const [flutterwaveLoading, setFlutterwaveLoading] = useState(false);
 
   const FLUTTERWAVE_FUNCTION_URL =
-    'https://us-central1-pivvo-d8371.cloudfunctions.net/createFlutterwaveCheckout';
+  'https://pivvo-backend.onrender.com/api/flutterwave/checkout';
 
   // ── Show modal helper ──────────────────────────────────────────────────────
 
