@@ -189,7 +189,7 @@ export default function Messages() {
     setCallLoading(true);
     try {
       // Create or get existing Daily.co room using conversation ID
-      const roomName = `pivvo-${activeChat.id.slice(0, 20)}`;
+      const roomName = `pivvo-${activeChat.id.slice(0, 20).replace(/[^a-zA-Z0-9-]/g, '-')}`;
       const response = await fetch('https://api.daily.co/v1/rooms', {
         method: 'POST',
         headers: {
