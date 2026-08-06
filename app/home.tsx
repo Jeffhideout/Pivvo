@@ -1,24 +1,24 @@
 import { useRouter } from 'expo-router';
 import { signOut } from 'firebase/auth';
 import {
-  collection,
-  doc,
-  increment,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where
+    collection,
+    doc,
+    increment,
+    onSnapshot,
+    query,
+    serverTimestamp,
+    setDoc,
+    updateDoc,
+    where
 } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
-  Animated,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    Alert,
+    Animated,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 
@@ -28,7 +28,6 @@ export default function Home() {
   const [matches, setMatches] = useState(0);
   const [friends, setFriends] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
-  const [loading, setLoading] = useState(true);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const router = useRouter();
@@ -120,7 +119,7 @@ export default function Home() {
       unsubOrbits();
       unsubMsgs();
     };
-  }, [user?.uid]);
+  }, [user]);
 
   // ── Mode Switch Animation ─────────────────────────────────────────────────
 
@@ -319,6 +318,15 @@ export default function Home() {
           onPress={() => router.push('/social-profile' as any)}>
           <Text style={styles.quickIcon}>🌍</Text>
           <Text style={styles.quickLabel}>Social{'\n'}Profile</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Features Hub Shortcut */}
+      <View style={{ marginTop: 12 }}>
+        <TouchableOpacity
+          style={[styles.enterBtn, { alignSelf: 'center', width: '60%', backgroundColor: '#6a5acd' }]}
+          onPress={() => router.push('/features' as any)}>
+          <Text style={[styles.enterBtnText]}>Explore New Features</Text>
         </TouchableOpacity>
       </View>
 
