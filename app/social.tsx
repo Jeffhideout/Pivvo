@@ -1,43 +1,43 @@
 import { useRouter } from 'expo-router';
 import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  increment,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where
+    addDoc,
+    collection,
+    deleteDoc,
+    doc,
+    getDoc,
+    getDocs,
+    increment,
+    limit,
+    orderBy,
+    query,
+    serverTimestamp,
+    setDoc,
+    updateDoc,
+    where
 } from 'firebase/firestore';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View
+    ActivityIndicator,
+    Alert,
+    Image,
+    KeyboardAvoidingView,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import {
-  addComment,
-  addVibe,
-  createPost,
-  createRipple,
-  createStory,
-  listenToPosts,
-  Post,
+    addComment,
+    addVibe,
+    createPost,
+    createRipple,
+    createStory,
+    listenToPosts,
+    Post,
 } from '../firebaseServices';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
 
@@ -50,6 +50,15 @@ const VIBE_REACTIONS = [
   { emoji: '💪', label: 'Strong', color: '#00cc44' },
   { emoji: '🌟', label: 'Star', color: '#FFD700' },
   { emoji: '😍', label: 'Love', color: '#FF4458' },
+];
+
+const FEATURE_CARDS = [
+  { id: 'presence', title: 'Presence Rooms', subtitle: 'Silent social rooms for vibes and focus', emoji: '✨', color: '#8B5CF6', badge: 'Live', action: 'Join' },
+  { id: 'mood', title: 'Mood Matching', subtitle: 'Find people by mood energy', emoji: '🎭', color: '#F97316', badge: 'Match', action: 'Match' },
+  { id: 'viberooms', title: 'Vibe Rooms', subtitle: 'Jump into themed live rooms', emoji: '🎧', color: '#0EA5E9', badge: 'Rooms', action: 'Join' },
+  { id: 'chemistry', title: 'Chemistry Pulse', subtitle: 'Match on soul and style', emoji: '🧪', color: '#EC4899', badge: 'Spark', action: 'Spark' },
+  { id: 'personalities', title: 'Identity Play', subtitle: 'Try temporary personas', emoji: '🦸', color: '#22C55E', badge: 'Play', action: 'Play' },
+  { id: 'voice', title: 'Voice Notes', subtitle: 'Send emotive audio snaps', emoji: '🎙️', color: '#F43F5E', badge: 'Talk', action: 'Record' },
 ];
 
 const ALL_ZONES = [
@@ -156,8 +165,6 @@ export default function Social() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<{ users: any[]; posts: any[] }>({ users: [], posts: [] });
   const [searching, setSearching] = useState(false);
-  const [showNewChat, setShowNewChat] = useState(false);
-  const [newChatUsername, setNewChatUsername] = useState('');
   const [trendingTags, setTrendingTags] = useState<{ tag: string; count: number }[]>([]);
   const [suggestedUsers, setSuggestedUsers] = useState<any[]>([]);
 
@@ -174,23 +181,13 @@ export default function Social() {
       setFeed(posts);
       setFeedLoading(false);
     });
+
     return unsub;
   }, []);
 
-  useEffect(() => {
-    if (!user) return;
-    fetchJoinedZones();
-    fetchStories();
-    fetchSuggestedUsers();
-    fetchTrendingTags();
-    fetchNotifCount();
-    fetchMarketListings(null);
-    fetchOrbitMap();
-  }, [user?.uid]);
-
   // ── Firebase Fetchers ──────────────────────────────────────────────────────
 
-  const fetchOrbitMap = async () => {
+  const fetchOrbitMap = useCallback(async () => {
     if (!user) return;
     try {
       const snap = await getDocs(
@@ -200,9 +197,9 @@ export default function Social() {
       snap.docs.forEach(d => { map[d.data().followingId] = true; });
       setOrbitMap(map);
     } catch (e) { console.error('fetchOrbitMap:', e); }
-  };
+  }, [user]);
 
-  const fetchJoinedZones = async () => {
+  const fetchJoinedZones = useCallback(async () => {
     if (!user) return;
     try {
       const snap = await getDocs(
@@ -210,10 +207,10 @@ export default function Social() {
       );
       setJoinedZones(snap.docs.map(d => d.data().zoneId));
     } catch (e) { console.error('fetchJoinedZones:', e); }
-  };
+  }, [user]);
 
   // ── Spark 24hr expiry: filter out sparks older than 24 hours ──────────────
-  const fetchStories = async () => {
+  const fetchStories = useCallback(async () => {
     try {
       const snap = await getDocs(
         query(
@@ -232,9 +229,9 @@ export default function Social() {
         });
       setStories(validStories);
     } catch (e) { console.error('fetchStories:', e); }
-  };
+  }, []);
 
-  const fetchSuggestedUsers = async () => {
+  const fetchSuggestedUsers = useCallback(async () => {
     if (!user) return;
     try {
       const snap = await getDocs(query(collection(firestore, 'users'), limit(10)));
@@ -244,9 +241,9 @@ export default function Social() {
           .filter((u: any) => u.id !== user.uid)
       );
     } catch (e) { console.error('fetchSuggestedUsers:', e); }
-  };
+  }, [user]);
 
-  const fetchTrendingTags = async () => {
+  const fetchTrendingTags = useCallback(async () => {
     try {
       const snap = await getDocs(
         query(collection(firestore, 'hashtags'), orderBy('count', 'desc'), limit(5))
@@ -262,7 +259,7 @@ export default function Social() {
           { tag: '#NairobiEats', count: 388 },
         ]);
       }
-    } catch (e) {
+    } catch {
       setTrendingTags([
         { tag: '#NairobiSunsets', count: 842 },
         { tag: '#KenyanBuilders', count: 631 },
@@ -271,9 +268,9 @@ export default function Social() {
         { tag: '#NairobiEats', count: 388 },
       ]);
     }
-  };
+  }, []);
 
-  const fetchNotifCount = async () => {
+  const fetchNotifCount = useCallback(async () => {
     if (!user) return;
     try {
       const snap = await getDocs(
@@ -285,9 +282,9 @@ export default function Social() {
       );
       setNotifCount(snap.size);
     } catch (e) { console.error('fetchNotifCount:', e); }
-  };
+  }, [user]);
 
-  const fetchMarketListings = async (category: string | null) => {
+  const fetchMarketListings = useCallback(async (category: string | null) => {
     setMarketLoading(true);
     try {
       const q = category
@@ -297,7 +294,18 @@ export default function Social() {
       setMarketListings(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     } catch (e) { console.error('fetchMarketListings:', e); }
     finally { setMarketLoading(false); }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    fetchJoinedZones();
+    fetchStories();
+    fetchSuggestedUsers();
+    fetchTrendingTags();
+    fetchNotifCount();
+    fetchMarketListings(null);
+    fetchOrbitMap();
+  }, [user, user?.uid, fetchJoinedZones, fetchStories, fetchSuggestedUsers, fetchTrendingTags, fetchNotifCount, fetchMarketListings, fetchOrbitMap]);
 
   // ── Notifications ──────────────────────────────────────────────────────────
 
@@ -349,7 +357,7 @@ export default function Social() {
 
   const handleOrbit = async (targetUserId: string, targetName: string) => {
     if (!user) { Alert.alert('Sign In Required', 'You need to be signed in to orbit someone!'); return; }
-    if (targetUserId === user.uid) { Alert.alert('Hey!', "You can't orbit yourself 😄"); return; }
+    if (targetUserId === user.uid) { Alert.alert('Hey!', 'You can\'t orbit yourself 😄'); return; }
 
     const orbitId = `${user.uid}_${targetUserId}`;
     const orbitRef = doc(firestore, 'orbits', orbitId);
@@ -486,7 +494,7 @@ export default function Social() {
     try {
       const media = await pickImage();
       if (media) setter(media);
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Could not pick media. Please try again.');
     }
   };
@@ -567,9 +575,9 @@ export default function Social() {
           try {
             await deleteDoc(doc(firestore, 'posts', postId));
             setFeed(prev => prev.filter(p => p.id !== postId));
-          } catch (e) {
-            Alert.alert('Error', 'Could not delete post.');
-          }
+          } catch {
+              Alert.alert('Error', 'Could not delete post.');
+            }
         }
       }
     ]);
@@ -586,9 +594,9 @@ export default function Social() {
             await deleteDoc(doc(firestore, 'stories', storyId));
             setStories(prev => prev.filter(s => s.id !== storyId));
             if (activeStory?.id === storyId) setActiveStory(null);
-          } catch (e) {
-            Alert.alert('Error', 'Could not delete Spark.');
-          }
+          } catch {
+              Alert.alert('Error', 'Could not delete Spark.');
+            }
         }
       }
     ]);
@@ -781,9 +789,9 @@ export default function Social() {
           try {
             await deleteDoc(doc(firestore, 'marketListings', listingId));
             setMarketListings(prev => prev.filter(l => l.id !== listingId));
-          } catch (e) {
-            Alert.alert('Error', 'Could not delete listing.');
-          }
+          } catch {
+              Alert.alert('Error', 'Could not delete listing.');
+            }
         }
       }
     ]);
@@ -808,7 +816,9 @@ export default function Social() {
           )
         );
         users = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      } catch (_) {}
+      } catch {
+        // ignore user search errors
+      }
 
       const postsSnap = await getDocs(
         query(collection(firestore, 'posts'), orderBy('timestamp', 'desc'), limit(50))
@@ -927,7 +937,7 @@ export default function Social() {
             <Text style={{ color: '#FF4458', fontSize: 16, fontWeight: '700' }}>🗑️ Delete</Text>
           </TouchableOpacity>
         )}
-        <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 16 }}>✨ {activeStory.displayName}'s Spark</Text>
+        <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 16 }}>{`✨ ${activeStory.displayName}'s Spark`}</Text>
         {activeStory.mediaUrl ? <Image source={{ uri: activeStory.mediaUrl }} style={{ width: 350, height: 500, borderRadius: 16 }} resizeMode="cover" /> : null}
         {activeStory.content ? <Text style={{ color: '#fff', fontSize: 16, textAlign: 'center', padding: 24 }}>{activeStory.content}</Text> : null}
       </View>
@@ -1001,7 +1011,7 @@ export default function Social() {
                 </Text>
               </View>
               <TouchableOpacity style={styles.createInput} onPress={() => setShowPostBox(true)}>
-                <Text style={styles.createPlaceholder}>What's your vibe today?</Text>
+                <Text style={styles.createPlaceholder}>{`What's your vibe today?`}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.sparkBtn} onPress={() => setShowStoryBox(true)}>
                 <Text style={styles.sparkBtnText}>✨ Spark</Text>
@@ -1029,6 +1039,30 @@ export default function Social() {
                         <Text style={styles.storyDeleteBtnText}>🗑️</Text>
                       </TouchableOpacity>
                     )}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            <View style={styles.featureSection}>
+              <Text style={styles.featureTitle}>Social Features</Text>
+              <Text style={styles.featureSubtitle}>Discover new ways to connect in social mode.</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 14 }}>
+                {FEATURE_CARDS.map((feature) => (
+                  <TouchableOpacity
+                    key={feature.id}
+                    activeOpacity={0.85}
+                    style={[styles.featureCard, { backgroundColor: feature.color + '12' }]}
+                    onPress={() => router.push(`/${feature.id}` as any)}>
+                    <View style={[styles.featureCardIcon, { backgroundColor: feature.color + '20' }]}> 
+                      <Text style={[styles.featureEmoji, { color: feature.color }]}>{feature.emoji}</Text>
+                    </View>
+                    <Text style={styles.featureCardTitle}>{feature.title}</Text>
+                    <Text style={styles.featureCardSubtitle}>{feature.subtitle}</Text>
+                    <View style={[styles.featureCardFooter, { borderColor: feature.color }]}> 
+                      <Text style={[styles.featureCardActionText, { color: feature.color }]}>{feature.action}</Text>
+                      <Text style={[styles.featureCardActionIcon, { color: feature.color }]}>→</Text>
+                    </View>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -1668,6 +1702,35 @@ export default function Social() {
               )}
             </View>
 
+            <View style={styles.featureSection}>
+              <Text style={styles.featureTitle}>Feature Highlights</Text>
+              <Text style={styles.featureSubtitle}>Jump directly into the latest Pivvo experiences.</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 14 }}>
+                {FEATURE_CARDS.map((feature) => (
+                  <TouchableOpacity
+                    key={feature.id}
+                    activeOpacity={0.85}
+                    style={[styles.featureCard, { backgroundColor: feature.color + '12' }]}
+                    onPress={() => router.push(`/${feature.id}` as any)}>
+                    <View style={styles.featureCardHeader}>
+                      <View style={[styles.featureCardIcon, { backgroundColor: feature.color + '20' }]}> 
+                        <Text style={[styles.featureEmoji, { color: feature.color }]}>{feature.emoji}</Text>
+                      </View>
+                      <View style={styles.featureCardBadge}>
+                        <Text style={styles.featureCardBadgeText}>{feature.badge}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.featureCardTitle}>{feature.title}</Text>
+                    <Text style={styles.featureCardSubtitle}>{feature.subtitle}</Text>
+                    <View style={styles.featureCardFooter}>
+                      <Text style={[styles.featureCardActionText, { color: feature.color }]}>{feature.action}</Text>
+                      <Text style={[styles.featureCardActionIcon, { color: feature.color }]}>→</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
             {searchQuery.length > 0 ? (
               <>
                 {searchResults.users.length > 0 && (
@@ -1723,7 +1786,7 @@ export default function Social() {
                 )}
 
                 {searchResults.users.length === 0 && searchResults.posts.length === 0 && !searching && (
-                  <Text style={styles.emptyText}>No results for "{searchQuery}"</Text>
+                  <Text style={styles.emptyText}>{`No results for "${searchQuery}"`}</Text>
                 )}
               </>
             ) : (
@@ -1998,6 +2061,22 @@ const styles = StyleSheet.create({
   creatorFollowers: { fontSize: 13, color: '#888' },
   orbitCreatorBtn: { borderWidth: 1, borderColor: '#FF4458', borderRadius: 20, paddingVertical: 6, paddingHorizontal: 14 },
   orbitCreatorBtnText: { fontSize: 13, color: '#FF4458', fontWeight: '700' },
+
+  // Feature cards in social mode
+  featureSection: { marginTop: 16, paddingHorizontal: 16 },
+  featureTitle: { fontSize: 18, fontWeight: '800', color: '#111' },
+  featureSubtitle: { fontSize: 13, color: '#666', marginTop: 4, lineHeight: 20 },
+  featureCard: { width: 230, marginRight: 16, borderRadius: 24, padding: 18, shadowColor: '#000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.08, shadowRadius: 22, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.04)' },
+  featureCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  featureCardIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginBottom: 0 },
+  featureEmoji: { fontSize: 28, marginBottom: 0 },
+  featureCardBadge: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: 16, paddingVertical: 6, paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.8)' },
+  featureCardBadgeText: { fontSize: 11, fontWeight: '700', color: '#333', letterSpacing: 0.3 },
+  featureCardTitle: { fontSize: 16, fontWeight: '800', color: '#111', marginBottom: 8 },
+  featureCardSubtitle: { fontSize: 13, color: '#555', lineHeight: 20, marginBottom: 18 },
+  featureCardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  featureCardActionText: { fontSize: 12, fontWeight: '800' },
+  featureCardActionIcon: { fontSize: 14, fontWeight: '800' },
 
   // Bottom Nav
   bottomNav: { flexDirection: 'row', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#f0f0f0', paddingVertical: 8, paddingBottom: 20 },
