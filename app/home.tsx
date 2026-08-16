@@ -28,6 +28,7 @@ export default function Home() {
   const [matches, setMatches] = useState(0);
   const [friends, setFriends] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [loading, setLoading] = useState(true);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const router = useRouter();

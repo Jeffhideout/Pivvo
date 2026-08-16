@@ -32,14 +32,18 @@ export default function PaymentScreen() {
         }
       );
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       console.log(data);
+
+      if (!response.ok) {
+        throw new Error(data?.details || data?.message || "Payment could not be created");
+      }
 
       if (data?.data?.link) {
         await WebBrowser.openBrowserAsync(data.data.link);
       } else {
-        Alert.alert("Error", "Payment link not found");
+        Alert.alert("Payment error", data?.message || "Payment link not found");
       }
 
     } catch (error) {
@@ -50,7 +54,7 @@ export default function PaymentScreen() {
           "Our server is waking up, please wait 30 seconds and try again!"
         );
       } else {
-        Alert.alert("Error", "Payment failed. Please try again.");
+        Alert.alert("Payment error", error.message || "Payment failed. Please try again.");
       }
     }
   };

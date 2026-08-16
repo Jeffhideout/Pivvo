@@ -1,22 +1,22 @@
 import { useRouter } from 'expo-router';
 import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
+    doc,
+    getDoc,
+    serverTimestamp,
+    setDoc,
+    updateDoc,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Alert,
+    Image,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
@@ -55,6 +55,8 @@ export default function DatingProfile() {
   const [education, setEducation] = useState('');
   const [location, setLocation] = useState('Nairobi, Kenya');
   const [relationshipGoal, setRelationshipGoal] = useState('');
+  const [datingPassword, setDatingPassword] = useState('');
+  const [showDatingPassword, setShowDatingPassword] = useState(false);
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
   const [photos, setPhotos] = useState<string[]>([]); // Cloudinary URLs
   const [photoUploading, setPhotoUploading] = useState(false);
@@ -84,6 +86,7 @@ export default function DatingProfile() {
         setEducation(data.education || '');
         setLocation(data.location || 'Nairobi, Kenya');
         setRelationshipGoal(data.relationshipGoal || '');
+        setDatingPassword(data.datingPassword || '');
         setSelectedInterests(data.interests || []);
         setPhotos(data.photos || []);
         setIsExisting(true);
@@ -173,6 +176,7 @@ export default function DatingProfile() {
         education,
         location,
         relationshipGoal,
+        datingPassword: datingPassword.trim(),
         interests: selectedInterests,
         photos,
         avatar: photos[0] || '',
@@ -330,6 +334,28 @@ export default function DatingProfile() {
           onChangeText={setHeight}
         />
 
+        {/* Dating password */}
+        <Text style={styles.label}>Dating Mode Password</Text>
+        <View style={styles.passwordInputContainer}>
+          <TextInput
+            style={styles.passwordInput}
+            placeholder="Optional password for dating mode"
+            placeholderTextColor="#999"
+            value={datingPassword}
+            onChangeText={setDatingPassword}
+            secureTextEntry={!showDatingPassword}
+            autoCapitalize="none"
+          />
+          <TouchableOpacity
+            style={styles.passwordToggleBtn}
+            onPress={() => setShowDatingPassword(prev => !prev)}>
+            <Text style={styles.passwordToggleText}>
+              {showDatingPassword ? 'Hide' : 'Show'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.charCount}>Leave blank to keep dating mode open</Text>
+
         {/* Occupation */}
         <Text style={styles.label}>Occupation</Text>
         <TextInput
@@ -478,6 +504,10 @@ const styles = StyleSheet.create({
   label: { fontSize: 15, fontWeight: '700', color: '#333', marginBottom: 8, marginTop: 16 },
   required: { color: '#FF4458', fontSize: 13 },
   input: { width: '100%', height: 52, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 12, paddingHorizontal: 16, fontSize: 16, backgroundColor: '#fff', color: '#333' },
+  passwordInputContainer: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  passwordInput: { flex: 1, height: 52, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 12, paddingHorizontal: 16, fontSize: 16, backgroundColor: '#fff', color: '#333' },
+  passwordToggleBtn: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: '#FFF0F0', borderWidth: 1, borderColor: '#FFD0D0' },
+  passwordToggleText: { color: '#FF4458', fontSize: 13, fontWeight: '700' },
   bioInput: { width: '100%', height: 110, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 12, paddingHorizontal: 16, paddingTop: 14, fontSize: 16, backgroundColor: '#fff', color: '#333', textAlignVertical: 'top' },
   charCount: { fontSize: 12, color: '#999', textAlign: 'right', marginTop: 4 },
 

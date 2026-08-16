@@ -1,29 +1,30 @@
 import { useRouter } from 'expo-router';
 import {
-  addDoc,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  increment,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where
+    addDoc,
+    collection,
+    doc,
+    getDoc,
+    getDocs,
+    increment,
+    limit,
+    onSnapshot,
+    query,
+    serverTimestamp,
+    setDoc,
+    updateDoc,
+    where
 } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Animated,
-  PanResponder,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Alert,
+    Animated,
+    PanResponder,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 
@@ -42,6 +43,14 @@ export default function Dating() {
   const [matchedProfile, setMatchedProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [swipedIds, setSwipedIds] = useState<string[]>([]);
+  const [datingPassword, setDatingPassword] = useState<string | null>(null);
+  const [enteredPassword, setEnteredPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
+  const [privacyMode, setPrivacyMode] = useState<'loading' | 'locked' | 'create' | 'ready'>('loading');
+  const [unlocking, setUnlocking] = useState(false);
 
   // ── Load real data ─────────────────────────────────────────────────────────
 
@@ -53,9 +62,6 @@ export default function Dating() {
       if (snap.exists()) setCoins(snap.data().coins || 0);
     });
 
-    // Load already swiped profiles so we don't show them again
-    loadSwipedIds();
-
     // Load matches count
     const unsubMatches = onSnapshot(
       query(
@@ -66,11 +72,89 @@ export default function Dating() {
       (snap) => setMatchCount(snap.size)
     );
 
+    loadDatingPrivacy();
+
     return () => {
       unsubCoins();
       unsubMatches();
     };
   }, [user?.uid]);
+
+  const loadDatingPrivacy = async () => {
+    if (!user) return;
+    try {
+      const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
+      const storedPassword = snap.exists() ? String(snap.data().datingPassword || '').trim() : '';
+
+      if (storedPassword) {
+        setDatingPassword(storedPassword);
+        setPrivacyMode('locked');
+        setProfiles([]);
+        setCurrentIndex(0);
+        return;
+      }
+
+      setDatingPassword(null);
+      setPrivacyMode('create');
+      setEnteredPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setProfiles([]);
+      setCurrentIndex(0);
+    } catch (e) {
+      console.error('loadDatingPrivacy:', e);
+      setDatingPassword(null);
+      setPrivacyMode('create');
+      setProfiles([]);
+      setCurrentIndex(0);
+    }
+  };
+
+  const handleUnlock = async () => {
+    if (!user || !datingPassword) return;
+    setUnlocking(true);
+    try {
+      if (enteredPassword === datingPassword) {
+        setPrivacyMode('ready');
+        setEnteredPassword('');
+        await loadSwipedIds();
+      } else {
+        Alert.alert('Wrong password', 'Please enter the password you set for Dating Mode.');
+      }
+    } catch (e) {
+      console.error('handleUnlock:', e);
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleCreatePassword = async () => {
+    if (!user) return;
+    if (!newPassword.trim()) {
+      Alert.alert('Password required', 'Please enter a password to protect your dating mode.');
+      return;
+    }
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      Alert.alert('Passwords do not match', 'Please enter the same password twice.');
+      return;
+    }
+
+    try {
+      const password = newPassword.trim();
+      await updateDoc(doc(firestore, 'datingProfiles', user.uid), {
+        datingPassword: password,
+        updatedAt: serverTimestamp(),
+      });
+      setDatingPassword(password);
+      setPrivacyMode('ready');
+      setNewPassword('');
+      setConfirmPassword('');
+      await loadSwipedIds();
+    } catch (e) {
+      console.error('handleCreatePassword:', e);
+      Alert.alert('Error', 'Could not save your dating password. Please try again.');
+    }
+  };
 
   const loadSwipedIds = async () => {
     if (!user) return;
@@ -369,7 +453,7 @@ export default function Dating() {
   if (showMatch && matchedProfile) {
     return (
       <View style={styles.matchContainer}>
-        <Text style={styles.matchTitle}>💘 It's a Match!</Text>
+        <Text style={styles.matchTitle}>💘 It&apos;s a Match!</Text>
         <Text style={styles.matchSubtitle}>
           You and {matchedProfile.name} liked each other!
         </Text>
@@ -393,6 +477,94 @@ export default function Dating() {
         <TouchableOpacity style={styles.matchKeepBtn} onPress={() => setShowMatch(false)}>
           <Text style={styles.matchKeepBtnText}>Keep Swiping</Text>
         </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // ── Privacy Lock ────────────────────────────────────────────────────────
+
+  if (privacyMode === 'locked' || privacyMode === 'create') {
+    return (
+      <View style={styles.lockContainer}>
+        <View style={styles.lockCard}>
+          <View style={styles.lockBadge}>
+            <Text style={styles.lockBadgeText}>🔒</Text>
+          </View>
+          <Text style={styles.lockTitle}>
+            {privacyMode === 'create' ? 'Create a Dating Password' : 'Dating Mode Locked'}
+          </Text>
+          <Text style={styles.lockSubText}>
+            {privacyMode === 'create'
+              ? 'Set a password to protect your dating mode before you enter it.'
+              : 'Enter the password you set for your dating mode to continue.'}
+          </Text>
+
+          {privacyMode === 'locked' ? (
+            <>
+              <View style={styles.lockInputRow}>
+                <TextInput
+                  style={styles.lockInput}
+                  placeholder="Enter dating password"
+                  placeholderTextColor="#999"
+                  value={enteredPassword}
+                  onChangeText={setEnteredPassword}
+                  secureTextEntry={!showUnlockPassword}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity
+                  style={styles.lockToggleBtn}
+                  onPress={() => setShowUnlockPassword(prev => !prev)}>
+                  <Text style={styles.lockToggleText}>{showUnlockPassword ? 'Hide' : 'Show'}</Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity
+                style={styles.lockBtn}
+                onPress={handleUnlock}
+                disabled={unlocking}>
+                {unlocking ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.lockBtnText}>Unlock Dating Mode</Text>
+                )}
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <View style={styles.lockInputRow}>
+                <TextInput
+                  style={styles.lockInput}
+                  placeholder="Create password"
+                  placeholderTextColor="#999"
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  secureTextEntry={!showCreatePassword}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity
+                  style={styles.lockToggleBtn}
+                  onPress={() => setShowCreatePassword(prev => !prev)}>
+                  <Text style={styles.lockToggleText}>{showCreatePassword ? 'Hide' : 'Show'}</Text>
+                </TouchableOpacity>
+              </View>
+              <TextInput
+                style={styles.lockInput}
+                placeholder="Confirm password"
+                placeholderTextColor="#999"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                secureTextEntry={!showCreatePassword}
+                autoCapitalize="none"
+              />
+              <TouchableOpacity style={styles.lockBtn} onPress={handleCreatePassword}>
+                <Text style={styles.lockBtnText}>Create Password & Enter</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          <TouchableOpacity style={styles.lockBackBtn} onPress={() => router.push('/home' as any)}>
+            <Text style={styles.lockBackBtnText}>Back to Home</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -578,6 +750,20 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFF0F0', padding: 20, paddingTop: 50 },
   loadingContainer: { flex: 1, backgroundColor: '#FFF0F0', alignItems: 'center', justifyContent: 'center' },
   loadingText: { fontSize: 16, color: '#888', marginTop: 16 },
+  lockContainer: { flex: 1, backgroundColor: '#FFF5F7', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  lockCard: { width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 24, padding: 24, shadowColor: '#FF4458', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.12, shadowRadius: 20, elevation: 8, borderWidth: 1, borderColor: '#FFE0E8' },
+  lockBadge: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#FFF0F4', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 12 },
+  lockBadgeText: { fontSize: 32 },
+  lockTitle: { fontSize: 24, fontWeight: 'bold', color: '#333', marginBottom: 8, textAlign: 'center' },
+  lockSubText: { fontSize: 15, color: '#666', textAlign: 'center', lineHeight: 22, marginBottom: 20 },
+  lockInputRow: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  lockInput: { flex: 1, height: 52, borderWidth: 1, borderColor: '#FFD0D0', borderRadius: 12, paddingHorizontal: 16, backgroundColor: '#fff', marginBottom: 12 },
+  lockToggleBtn: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: '#FFF0F4', borderWidth: 1, borderColor: '#FFD0D0' },
+  lockToggleText: { color: '#FF4458', fontSize: 13, fontWeight: '700' },
+  lockBtn: { width: '100%', height: 54, backgroundColor: '#FF4458', borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginBottom: 12, shadowColor: '#FF4458', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 4 },
+  lockBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  lockBackBtn: { paddingVertical: 8, alignItems: 'center' },
+  lockBackBtnText: { color: '#888', fontSize: 14, fontWeight: '600' },
 
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   backText: { fontSize: 16, color: '#FF4458', fontWeight: '600' },
