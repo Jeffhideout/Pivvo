@@ -12,11 +12,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 import { uploadToCloudinary } from '../imageUpload';
