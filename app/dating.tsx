@@ -1,30 +1,30 @@
 import { useRouter } from 'expo-router';
 import {
-    addDoc,
-    collection,
-    doc,
-    getDoc,
-    getDocs,
-    increment,
-    limit,
-    onSnapshot,
-    query,
-    serverTimestamp,
-    setDoc,
-    updateDoc,
-    where
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where
 } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    Animated,
-    PanResponder,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Animated,
+  PanResponder,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
 
@@ -697,6 +697,18 @@ export default function Dating() {
           )}
         </View>
       </Animated.View>
+            {/* Get to Know Me — Convo Button */}
+      <TouchableOpacity
+        style={styles.convoBtn}
+        onPress={() => router.push({
+          pathname: '/convo-view',
+          params: {
+            userId: currentProfile.userId || currentProfile.id,
+            displayName: currentProfile.displayName || currentProfile.name || 'Someone',
+          }
+        } as any)}>
+        <Text style={styles.convoBtnText}>📖 Get to Know Me</Text>
+      </TouchableOpacity>
 
       {/* Action Buttons */}
       <View style={styles.buttons}>
@@ -835,4 +847,24 @@ const styles = StyleSheet.create({
   emptyMatchesBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   backBtn: { paddingVertical: 12 },
   backBtnText: { color: '#888', fontSize: 15, fontWeight: '600' },
+    convoBtn: {
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    alignSelf: 'center',
+    marginBottom: 10,
+    borderWidth: 1.5,
+    borderColor: '#FF4458',
+    shadowColor: '#FF4458',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  convoBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FF4458',
+  },
 });
