@@ -76,19 +76,24 @@ export default function ConvoView() {
   // ── Load target user's public + matched answers ───────────────────────────
   useEffect(() => {
     if (!userId) return;
+    const isOwnProfile = user?.uid === userId;
     const visibilities = isMatched ? ['public', 'matched'] : ['public'];
-    const q = query(
-      collection(firestore, 'convoAnswers'),
-      where('userId', '==', userId),
-      orderBy('createdAt', 'asc')
-    );
+    const answersRef = collection(firestore, 'convoAnswers');
+    const q = isOwnProfile
+      ? query(answersRef, where('userId', '==', userId), orderBy('createdAt', 'asc'))
+      : query(
+          answersRef,
+          where('userId', '==', userId),
+          where('visibility', 'in', visibilities),
+          orderBy('createdAt', 'asc')
+        );
     const unsub = onSnapshot(q, (snap) => {
       const all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setAnswers(all.filter((a: any) => visibilities.includes(a.visibility)));
+      setAnswers(isOwnProfile ? all : all.filter((a: any) => visibilities.includes(a.visibility)));
       setLoading(false);
     });
     return () => unsub();
-  }, [userId, isMatched]);
+  }, [user?.uid, userId, isMatched]);
 
   // ── Load my own answers for reciprocity check ─────────────────────────────
   useEffect(() => {

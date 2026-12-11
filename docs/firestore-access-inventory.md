@@ -19,6 +19,7 @@ The app screens reference these top-level collections: `activePersonas`, `blocke
 - `datingProfiles/{uid}` includes `email` and `datingPassword` in the same document that the dating discovery screen queries for active profiles. The current rules let any signed-in account read these values. The password appears to be stored as ordinary document text.
 - `users/{uid}` contains editable `phone`, `location`, `bio`, `coins` and other profile fields. Social discovery currently lists `users`; chat-start lookup searches users by display name; reporting resolves a username from users. These access patterns expose private user-document fields under the live rule.
 - An additive production backfill created 15 `publicProfiles/{uid}` documents from an explicit field mask and allowlist. No private `users` documents were modified by the backfill. The app changes in this branch switch discovery, chat-start lookup, report username resolution, and the shared profile helper to `publicProfiles`.
+- The production legacy-field cleanup scanned one `datingProfiles` document, confirmed its password already existed in the owner's `users/{uid}` document, then removed only `email` and `datingPassword` from the Dating profile. A read-only verification found zero remaining Dating profiles with either legacy field.
 - The client changes wallet/coin values in user documents and writes reward, purchase, and feature activation records; those writes are not authoritative while client access is unrestricted.
 
 ## High-risk access patterns
@@ -41,4 +42,4 @@ The app screens reference these top-level collections: `activePersonas`, `blocke
 
 ## Scope and caveats
 
-This inventory is based on static scans of current app screens and one read of the deployed rules, plus the additive public-profile backfill described above. The backfill read only allowlisted profile fields and wrote new public projection documents; it did not modify private user documents. Dynamic collection paths and any access outside the scanned client/functions files still need review before final rules are written.
+This inventory is based on static scans of current app screens and one read of the deployed rules, plus the additive public-profile backfill and narrow Dating field cleanup described above. The backfill read only allowlisted profile fields and wrote new public projection documents; the cleanup preserved the owner's password and removed only the two legacy Dating fields. Dynamic collection paths and any access outside the scanned client/functions files still need review before final rules are written.
