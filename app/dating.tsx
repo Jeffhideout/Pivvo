@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import {
   addDoc,
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -51,10 +52,12 @@ export default function Dating() {
   const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [privacyMode, setPrivacyMode] = useState<'loading' | 'locked' | 'create' | 'ready'>('loading');
   const [unlocking, setUnlocking] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
   // ── Load real data ─────────────────────────────────────────────────────────
 
   useEffect(() => {
+    setMounted(true);
     if (!user) return;
 
     // Listen to coins in real time
@@ -83,8 +86,24 @@ export default function Dating() {
   const loadDatingPrivacy = async () => {
     if (!user) return;
     try {
-      const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
-      const storedPassword = snap.exists() ? String(snap.data().datingPassword || '').trim() : '';
+      const [profileSnap, privateUserSnap] = await Promise.all([
+        getDoc(doc(firestore, 'datingProfiles', user.uid)),
+        getDoc(doc(firestore, 'users', user.uid)),
+      ]);
+      let storedPassword = privateUserSnap.exists()
+        ? String(privateUserSnap.data().datingPassword || '').trim()
+        : '';
+
+      // Move legacy passwords out of discoverable dating profile documents.
+      if (!storedPassword && profileSnap.exists()) {
+        storedPassword = String(profileSnap.data().datingPassword || '').trim();
+        if (storedPassword) {
+          await setDoc(doc(firestore, 'users', user.uid), { datingPassword: storedPassword }, { merge: true });
+        }
+      }
+      if (profileSnap.exists() && profileSnap.data().datingPassword) {
+        await updateDoc(doc(firestore, 'datingProfiles', user.uid), { datingPassword: deleteField() });
+      }
 
       if (storedPassword) {
         setDatingPassword(storedPassword);
@@ -141,10 +160,16 @@ export default function Dating() {
 
     try {
       const password = newPassword.trim();
-      await updateDoc(doc(firestore, 'datingProfiles', user.uid), {
-        datingPassword: password,
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(firestore, 'users', user.uid),
+        { datingPassword: password, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      const profileRef = doc(firestore, 'datingProfiles', user.uid);
+      const profileSnap = await getDoc(profileRef);
+      if (profileSnap.exists() && profileSnap.data().datingPassword) {
+        await updateDoc(profileRef, { datingPassword: deleteField() });
+      }
       setDatingPassword(password);
       setPrivacyMode('ready');
       setNewPassword('');
@@ -163,7 +188,11 @@ export default function Dating() {
       const snap = await getDocs(
         query(collection(firestore, 'swipes'), where('swiperId', '==', user.uid))
       );
-      const ids = snap.docs.map(d => d.data().swipedId);
+      const ids = [...new Set(
+        snap.docs
+          .map(d => d.data().swipedId)
+          .filter((id): id is string => typeof id === 'string' && !!id)
+      )];
       setSwipedIds(ids);
       await loadProfiles(ids);
     } catch (e) {
@@ -188,7 +217,9 @@ export default function Dating() {
       const allProfiles = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))
         .filter((p: any) =>
-          p.userId !== user.uid && !excludeIds.includes(p.userId)
+          typeof p.userId === 'string' &&
+          p.userId !== user.uid &&
+          !excludeIds.includes(p.userId)
         );
 
       setProfiles(allProfiles);
@@ -447,6 +478,15 @@ export default function Dating() {
   });
 
   const currentProfile = profiles[currentIndex];
+
+  if (!mounted) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator color="#FF4458" size="large" />
+        <Text style={styles.loadingText}>Finding people near you... 💘</Text>
+      </View>
+    );
+  }
 
   // ── Match Popup ────────────────────────────────────────────────────────────
 

@@ -220,7 +220,7 @@ export default function Social() {
   const fetchSuggestedUsers = useCallback(async () => {
     if (!user) return;
     try {
-      const snap = await getDocs(query(collection(firestore, 'users'), limit(10)));
+      const snap = await getDocs(query(collection(firestore, 'publicProfiles'), where('discoverable', '==', true), limit(10)));
       setSuggestedUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter((u: any) => u.id !== user.uid));
     } catch (e) { console.error('fetchSuggestedUsers:', e); }
   }, [user]);
@@ -547,7 +547,7 @@ export default function Social() {
       const lower = text.toLowerCase();
       let users: any[] = [];
       try {
-        const usersSnap = await getDocs(query(collection(firestore, 'users'), where('displayNameLower', '>=', lower), where('displayNameLower', '<=', lower + '\uf8ff'), limit(5)));
+        const usersSnap = await getDocs(query(collection(firestore, 'publicProfiles'), where('discoverable', '==', true), where('displayNameLower', '>=', lower), where('displayNameLower', '<=', lower + '\uf8ff'), limit(5)));
         users = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       } catch {}
       const postsSnap = await getDocs(query(collection(firestore, 'posts'), orderBy('timestamp', 'desc'), limit(50)));

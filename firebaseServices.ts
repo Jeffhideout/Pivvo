@@ -248,7 +248,7 @@ export const updateUserProfile = async (userId: string, updates: any) => {
 
 export const getUserProfile = async (userId: string) => {
   try {
-    const snapshot = await getDocs(query(collection(firestore, 'users'), where('__name__', '==', userId)));
+    const snapshot = await getDocs(query(collection(firestore, 'publicProfiles'), where('__name__', '==', userId)));
     return snapshot.docs[0]?.data?.();
   } catch (error) {
     console.error('Error getting user profile:', error);

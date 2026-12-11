@@ -140,7 +140,7 @@ export default function Report() {
     try {
       // Find user by username
       const snap = await getDocs(
-        query(collection(firestore, 'users'), where('username', '==', reportedUsername.toLowerCase().trim()))
+        query(collection(firestore, 'publicProfiles'), where('usernameLower', '==', reportedUsername.toLowerCase().trim()))
       );
       const blockedUserId = snap.empty ? reportedUsername : snap.docs[0].id;
       const blockedName = snap.empty ? reportedUsername : snap.docs[0].data().displayName || reportedUsername;

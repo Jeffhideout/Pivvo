@@ -236,7 +236,8 @@ export default function Messages() {
     try {
       const snap = await getDocs(
         query(
-          collection(firestore, 'users'),
+          collection(firestore, 'publicProfiles'),
+          where('discoverable', '==', true),
           where('displayNameLower', '==', newChatUsername.toLowerCase().trim())
         )
       );

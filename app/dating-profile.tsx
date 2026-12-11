@@ -74,7 +74,11 @@ export default function DatingProfile() {
   const loadExistingProfile = async () => {
     if (!user) return;
     try {
-      const snap = await getDoc(doc(firestore, 'datingProfiles', user.uid));
+      const [snap, privateUserSnap] = await Promise.all([
+        getDoc(doc(firestore, 'datingProfiles', user.uid)),
+        getDoc(doc(firestore, 'users', user.uid)),
+      ]);
+      setDatingPassword(String(privateUserSnap.data()?.datingPassword || ''));
       if (snap.exists()) {
         const data = snap.data();
         setBio(data.bio || '');
@@ -86,7 +90,6 @@ export default function DatingProfile() {
         setEducation(data.education || '');
         setLocation(data.location || 'Nairobi, Kenya');
         setRelationshipGoal(data.relationshipGoal || '');
-        setDatingPassword(data.datingPassword || '');
         setSelectedInterests(data.interests || []);
         setPhotos(data.photos || []);
         setIsExisting(true);
@@ -166,7 +169,6 @@ export default function DatingProfile() {
       const profileData = {
         userId: user!.uid,
         name: user!.displayName || 'Pivvo User',
-        email: user!.email || '',
         bio: bio.trim(),
         age: ageNum,
         gender,
@@ -176,7 +178,6 @@ export default function DatingProfile() {
         education,
         location,
         relationshipGoal,
-        datingPassword: datingPassword.trim(),
         interests: selectedInterests,
         photos,
         avatar: photos[0] || '',
@@ -202,6 +203,7 @@ export default function DatingProfile() {
         age: ageNum,
         location,
         hasDatingProfile: true,
+        datingPassword: datingPassword.trim(),
         updatedAt: serverTimestamp(),
       });
 

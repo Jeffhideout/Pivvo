@@ -24,6 +24,7 @@ import {
   View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
+import { syncPublicProfile } from '../publicProfiles';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
 
 export default function Profile() {
@@ -123,6 +124,7 @@ export default function Profile() {
       // Save to Firestore and Firebase Auth
       await updateDoc(doc(firestore, 'users', user!.uid), { avatarUrl: url });
       await updateProfile(user!, { photoURL: url });
+      await syncPublicProfile(user!.uid, { avatarUrl: url });
       setAvatarUrl(url);
       Alert.alert('✅ Photo Updated!', 'Your profile photo has been updated!');
     } catch (e) {
@@ -153,6 +155,10 @@ export default function Profile() {
         phone: newPhone,
         location: newLocation,
         updatedAt: serverTimestamp(),
+      });
+      await syncPublicProfile(user!.uid, {
+        displayName: newDisplayName,
+        bio: newBio,
       });
 
       Alert.alert('✅ Saved!', 'Profile updated successfully!');

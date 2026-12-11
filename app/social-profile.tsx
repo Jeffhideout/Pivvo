@@ -8,7 +8,6 @@ import {
   limit,
   onSnapshot,
   query,
-  updateDoc,
   where
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
@@ -23,6 +22,7 @@ import {
   View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
+import { syncPublicProfile } from '../publicProfiles';
 import { listenToUserPosts } from '../firebaseServices';
 import { pickImage, uploadToCloudinary } from '../imageUpload';
 
@@ -62,7 +62,7 @@ export default function SocialProfile() {
     if (!user) return;
 
     // Listen to user profile
-    const unsubProfile = onSnapshot(doc(firestore, 'users', user.uid), (snap) => {
+    const unsubProfile = onSnapshot(doc(firestore, 'publicProfiles', user.uid), (snap) => {
       if (snap.exists()) {
         const data = snap.data();
         setBio(data.bio || 'Living life one moment at a time 🌟 Nairobi, Kenya 🇰🇪');
@@ -113,7 +113,7 @@ export default function SocialProfile() {
       const friendData: any[] = [];
       for (const id of friendIds.slice(0, 10)) {
         try {
-          const userSnap = await getDoc(doc(firestore, 'users', id));
+          const userSnap = await getDoc(doc(firestore, 'publicProfiles', id));
           if (userSnap.exists()) {
             friendData.push({ id, ...userSnap.data() });
           }
@@ -142,7 +142,7 @@ export default function SocialProfile() {
       if (!media) return;
       setAvatarUploading(true);
       const url = await uploadToCloudinary(media.uri, 'image');
-      await updateDoc(doc(firestore, 'users', user!.uid), { avatarUrl: url });
+      await syncPublicProfile(user!.uid, { avatarUrl: url });
       setAvatarUrl(url);
       Alert.alert('✅ Avatar Updated!', 'Your profile photo has been updated!');
     } catch (e) {
@@ -156,7 +156,7 @@ export default function SocialProfile() {
       if (!media) return;
       setCoverUploading(true);
       const url = await uploadToCloudinary(media.uri, 'image');
-      await updateDoc(doc(firestore, 'users', user!.uid), { coverUrl: url });
+      await syncPublicProfile(user!.uid, { coverUrl: url });
       setCoverUrl(url);
       Alert.alert('✅ Cover Updated!', 'Your cover photo has been updated!');
     } catch (e) {
@@ -169,11 +169,9 @@ export default function SocialProfile() {
   const handleSendProfileVibe = async (emoji: string, label: string) => {
     if (!user) return;
     try {
-      const userRef = doc(firestore, 'users', user.uid);
-      await updateDoc(userRef, {
-        [`profileVibes.${emoji}`]: (profileVibes[emoji] || 0) + 1,
-      });
-      setProfileVibes(prev => ({ ...prev, [emoji]: (prev[emoji] || 0) + 1 }));
+      const nextVibes = { ...profileVibes, [emoji]: (profileVibes[emoji] || 0) + 1 };
+      await syncPublicProfile(user.uid, { profileVibes: nextVibes });
+      setProfileVibes(nextVibes);
       Alert.alert('Vibe Sent!', `You sent a ${emoji} ${label} vibe!`);
     } catch (e) { console.error('handleSendProfileVibe:', e); }
   };

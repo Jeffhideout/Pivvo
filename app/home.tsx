@@ -22,6 +22,7 @@ import {
   View,
 } from 'react-native';
 import { auth, firestore } from '../firebaseConfig';
+import { syncPublicProfile } from '../publicProfiles';
 
 export default function Home() {
   const [mode, setMode] = useState<'dating' | 'social'>('dating');
@@ -40,6 +41,11 @@ export default function Home() {
 
   useEffect(() => {
     if (!user) return;
+
+    syncPublicProfile(user.uid, {
+      displayName: user.displayName || '',
+      avatarUrl: user.photoURL || '',
+    }).catch((error) => console.error('syncPublicProfile:', error));
 
     const userRef = doc(firestore, 'users', user.uid);
 
